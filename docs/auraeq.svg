@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="AuraEQ Logo">
+  <defs>
+    <linearGradient id="eqGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00D4AA" />
+      <stop offset="100%" stop-color="#8B5CF6" />
+    </linearGradient>
+    <linearGradient id="glowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#191D27" />
+      <stop offset="100%" stop-color="#101218" />
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="url(#glowGrad)" stroke="#00D4AA" stroke-opacity="0.25" stroke-width="4" />
+  <!-- 5 Stylized Equalizer Bars -->
+  <rect x="44" y="132" width="24" height="76" rx="12" fill="url(#eqGrad)" />
+  <rect x="82" y="88" width="24" height="120" rx="12" fill="url(#eqGrad)" />
+  <rect x="116" y="52" width="24" height="156" rx="12" fill="url(#eqGrad)" />
+  <rect x="150" y="96" width="24" height="112" rx="12" fill="url(#eqGrad)" />
+  <rect x="188" y="120" width="24" height="88" rx="12" fill="url(#eqGrad)" />
+  <!-- Subtle Wave Accent -->
+  <path d="M 38 118 Q 84 62 128 84 T 218 106" fill="none" stroke="#00D4AA" stroke-width="5" stroke-linecap="round" stroke-opacity="0.65" />
+</svg>

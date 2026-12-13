@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="aura" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraEQ — Modern Digital Mixer &amp; System-Wide Equalizer in Pure Rust</title>
+  <meta
+    name="description"
+    content="AuraEQ is a fast, 100% safe Rust system-wide 10-band parametric &amp; graphic equalizer for Linux (PipeWire) and Windows (Equalizer APO) with backup-before-write safety and bilingual EN/TH UI."
+  />
+  <meta property="og:title" content="AuraEQ — Modern Digital Mixer &amp; System-Wide EQ in Safe Rust" />
+  <meta
+    property="og:description"
+    content="64-bit RBJ Biquad DSP, live PipeWire &amp; Equalizer APO integration, 10-band parametric mixer, 64-band FFT spectrum, and zero unsafe Rust."
+  />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#101218" />
+  <link rel="icon" type="image/svg+xml" href="./auraeq.svg" />
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style>
+    :root:has(input.theme-controller[value="aura"]:checked),
+    [data-theme="aura"] {
+      color-scheme: dark;
+      --color-base-100: #101218;
+      --color-base-200: #191D27;
+      --color-base-300: #212634;
+      --color-base-content: #F1F5F9;
+      --color-primary: #00D4AA;
+      --color-primary-content: #091412;
+      --color-secondary: #8B5CF6;
+      --color-secondary-content: #F8FAFC;
+      --color-accent: #38BDF8;
+      --color-accent-content: #082F49;
+      --color-neutral: #2C3345;
+      --color-neutral-content: #E2E8F0;
+      --color-info: #38BDF8;
+      --color-info-content: #082F49;
+      --color-success: #00D4AA;
+      --color-success-content: #091412;
+      --color-warning: #F59E0B;
+      --color-warning-content: #1F1400;
+      --color-error: #EF4444;
+      --color-error-content: #FEF2F2;
+      --radius-selector: 1rem;
+      --radius-field: 0.5rem;
+      --radius-box: 1rem;
+      --size-selector: 0.25rem;
+      --size-field: 0.25rem;
+      --border: 1px;
+      --depth: 1;
+      --noise: 0;
+    }
+
+    [data-theme="light"] {
+      --color-primary: #0D9488;
+      --color-primary-content: #FFFFFF;
+      --color-secondary: #7C3AED;
+      --color-secondary-content: #FFFFFF;
+    }
+
+    .eq-slider-wrap {
+      height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .eq-slider-vertical {
+      width: 104px;
+      transform: rotate(-90deg);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-primary selection:text-primary-content">
+  <!-- 1. Sticky Navbar -->
+  <header class="sticky top-0 z-50 border-b border-base-300 bg-base-200/90 backdrop-blur">
+    <nav class="navbar mx-auto max-w-7xl px-4 sm:px-6" aria-label="Main navigation">
+      <div class="navbar-start gap-2">
+        <a href="#top" class="flex items-center gap-2.5 font-bold tracking-tight text-lg text-base-content">
+          <img src="./auraeq.svg" alt="AuraEQ Logo" class="w-8 h-8 rounded-lg shadow-sm" />
+          <span>AuraEQ</span>
+        </a>
+        <span class="badge badge-soft badge-primary badge-sm font-mono">v0.1.0</span>
+      </div>
+
+      <div class="navbar-center hidden lg:flex">
+        <ul class="menu menu-horizontal px-1 gap-1 text-sm font-medium">
+          <li><a href="#features" data-i18n="nav_features">ฟีเจอร์หลัก</a></li>
+          <li><a href="#demo" data-i18n="nav_demo">ทดลองปรับ EQ</a></li>
+          <li><a href="#install" data-i18n="nav_install">การติดตั้ง</a></li>
+          <li><a href="#safety" data-i18n="nav_safety">ความปลอดภัย</a></li>
+          <li><a href="#faq" data-i18n="nav_faq">คำถามที่พบบ่อย</a></li>
+        </ul>
+      </div>
+
+      <div class="navbar-end gap-1.5 sm:gap-2">
+        <button
+          id="langToggle"
+          type="button"
+          class="btn btn-ghost btn-sm font-semibold"
+          aria-label="Toggle language between Thai and English"
+        >
+          EN / ไทย
+        </button>
+
+        <button
+          id="themeToggle"
+          type="button"
+          class="btn btn-ghost btn-sm btn-square"
+          aria-label="Toggle color theme"
+          title="Toggle Dark / Light theme"
+        >
+          <svg id="themeIconSun" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <a
+          href="https://github.com/pksofttech/AuraEQ"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-sm gap-1.5"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+          </svg>
+          <span class="hidden sm:inline">GitHub</span>
+        </a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- 2. Hero Section + Interactive Live EQ Preview -->
+    <section class="hero py-12 lg:py-18">
+      <div class="hero-content mx-auto max-w-7xl w-full flex-col lg:flex-row items-center gap-10 lg:gap-12 px-4 sm:px-6">
+        <!-- Left Column -->
+        <div class="w-full lg:w-5/12 space-y-6 text-left">
+          <div class="inline-flex items-center gap-2 badge badge-soft badge-primary py-3 px-3.5 text-xs sm:text-sm font-medium">
+            <span class="w-2 h-2 rounded-full bg-primary"></span>
+            <span data-i18n="hero_badge">100% Safe Rust • PipeWire &amp; Equalizer APO</span>
+          </div>
+
+          <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight text-base-content" data-i18n="hero_title">
+            ปรับแต่งเสียงระดับสตูดิโอ ทั้งระบบปฏิบัติการด้วย Pure Rust
+          </h1>
+
+          <p class="text-base sm:text-lg text-base-content/75 leading-relaxed" data-i18n="hero_subtitle">
+            AuraEQ คือ Modern Digital Mixer &amp; System-Wide 10-Band Parametric EQ ที่เขียนด้วย Rust 100% ไร้ unsafe code ทำงานลื่นไหลทั้งบน Linux (PipeWire) และ Windows (Equalizer APO) พร้อมระบบป้องกันเสียงแตกและสำรองไฟล์อัตโนมัติ
+          </p>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <a href="#install" class="btn btn-primary btn-lg gap-2">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" x2="12" y1="15" y2="3"></line>
+              </svg>
+              <span data-i18n="hero_cta_install">เริ่มติดตั้งใช้งาน</span>
+            </a>
+            <a href="#demo" class="btn btn-outline btn-lg gap-2">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" x2="4" y1="21" y2="14"></line>
+                <line x1="4" x2="4" y1="10" y2="3"></line>
+                <line x1="12" x2="12" y1="21" y2="12"></line>
+                <line x1="12" x2="12" y1="8" y2="3"></line>
+                <line x1="20" x2="20" y1="21" y2="16"></line>
+                <line x1="20" x2="20" y1="12" y2="3"></line>
+                <line x1="2" x2="6" y1="14" y2="14"></line>
+                <line x1="10" x2="14" y1="8" y2="8"></line>
+                <line x1="18" x2="22" y1="16" y2="16"></line>
+              </svg>
+              <span data-i18n="hero_cta_demo">ลองหมุน EQ สด</span>
+            </a>
+          </div>
+
+          <div class="flex flex-wrap gap-2 pt-2">
+            <span class="badge badge-outline badge-sm">Linux PipeWire</span>
+            <span class="badge badge-outline badge-sm">Windows 10/11 APO</span>
+            <span class="badge badge-soft badge-secondary badge-sm">MIT License</span>
+            <span class="badge badge-soft badge-accent badge-sm">EN / ไทย</span>
+          </div>
+        </div>
+
+        <!-- Right Column: Interactive Live EQ Window Mockup -->
+        <div id="demo" class="w-full lg:w-7/12 scroll-mt-24">
+          <div class="mockup-window border border-base-300 bg-base-200 shadow-2xl">
+            <div class="border-t border-base-300 bg-base-100 p-4 sm:p-5 space-y-4">
+              <!-- Top Toolbar inside Mockup -->
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-semibold uppercase tracking-wider text-base-content/60" data-i18n="demo_title">
+                    Interactive 10-Band RBJ Biquad Curve
+                  </span>
+                  <span class="badge badge-soft badge-primary badge-xs">48 kHz</span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <label class="label cursor-pointer gap-2 py-0">
+                    <span class="text-xs font-medium text-base-content/80">HPF 80 Hz</span>
+                    <input id="hpfToggle" type="checkbox" class="toggle toggle-xs toggle-secondary" />
+                  </label>
+                  <span id="headroomBadge" class="badge badge-soft badge-info badge-sm font-mono">
+                    Auto-Headroom: 0.0 dB
+                  </span>
+                </div>
+              </div>
+
+              <!-- Preset Selector -->
+              <div class="flex flex-wrap gap-1.5" role="group" aria-label="EQ Presets">
+                <button type="button" class="btn btn-xs preset-btn" data-preset="flat" data-i18n="preset_flat">Flat</button>
+                <button type="button" class="btn btn-xs preset-btn" data-preset="bass_boost" data-i18n="preset_bass_boost">Bass Boost</button>
+                <button type="button" class="btn btn-xs preset-btn" data-preset="super_bass" data-i18n="preset_super_bass">Super Bass</button>
+                <button type="button" class="btn btn-xs preset-btn" data-preset="broadcast_hpf" data-i18n="preset_broadcast_hpf">Broadcast HPF</button>
+                <button type="button" class="btn btn-xs preset-btn" data-preset="studio_shelf" data-i18n="preset_studio_shelf">Studio Shelf</button>
+                <button type="button" class="btn btn-xs preset-btn" data-preset="laptop_speakers" data-i18n="preset_laptop">Laptop Speakers</button>
+              </div>
+
+              <!-- Live SVG Frequency Response Canvas -->
+              <div class="rounded-box border border-base-300 bg-base-200/70 p-2 sm:p-3 overflow-hidden">
+                <svg
+                  id="eqCurveSvg"
+                  viewBox="0 0 640 210"
+                  class="w-full h-auto block select-none"
+                  role="img"
+                  aria-label="Live 10-band RBJ biquad frequency response curve from 20 Hz to 20 kHz"
+                >
+                  <defs>
+                    <linearGradient id="curveStrokeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="var(--color-primary)" />
+                      <stop offset="55%" stop-color="var(--color-accent)" />
+                      <stop offset="100%" stop-color="var(--color-secondary)" />
+                    </linearGradient>
+                    <linearGradient id="curveFillGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.30" />
+                      <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <g id="eqGridLayer"></g>
+                  <path id="eqFillPath" fill="url(#curveFillGrad)" d="" />
+                  <path
+                    id="eqCurvePath"
+                    fill="none"
+                    stroke="url(#curveStrokeGrad)"
+                    stroke-width="2.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d=""
+                  />
+                  <g id="eqNodesLayer"></g>
+                </svg>
+              </div>
+
+              <!-- 10 Compact Interactive Band Sliders -->
+              <div id="eqSlidersGrid" class="grid grid-cols-5 sm:grid-cols-10 gap-1.5 pt-1"></div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60 border-t border-base-300 pt-2.5">
+                <span data-i18n="demo_hint">
+                  Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)
+                </span>
+                <button id="resetEqBtn" type="button" class="btn btn-ghost btn-xs" data-i18n="demo_reset">
+                  รีเซ็ต Flat
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Metrics Strip -->
+    <section class="mx-auto max-w-7xl px-4 sm:px-6 pb-12" aria-label="Key technical specifications">
+      <div class="stats stats-vertical md:stats-horizontal shadow bg-base-200 border border-base-300 w-full">
+        <div class="stat">
+          <div class="stat-title" data-i18n="stat_unsafe_title">Memory Safety</div>
+          <div class="stat-value text-primary font-mono">0</div>
+          <div class="stat-desc font-mono">#![forbid(unsafe_code)]</div>
+        </div>
+
+        <div class="stat">
+          <div class="stat-title" data-i18n="stat_bands_title">Parametric Engine</div>
+          <div class="stat-value text-secondary font-mono">10</div>
+          <div class="stat-desc" data-i18n="stat_bands_desc">6 Filter Types + HPF/LPF</div>
+        </div>
+
+        <div class="stat">
+          <div class="stat-title" data-i18n="stat_presets_title">Built-in Presets</div>
+          <div class="stat-value text-accent font-mono">15</div>
+          <div class="stat-desc" data-i18n="stat_presets_desc">+ JSON / TOML Custom Profiles</div>
+        </div>
+
+        <div class="stat">
+          <div class="stat-title" data-i18n="stat_dsp_title">Precision DSP</div>
+          <div class="stat-value font-mono">64-bit</div>
+          <div class="stat-desc" data-i18n="stat_dsp_desc">RBJ Biquad • Real-time Stereo L/R</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Features Section -->
+    <section id="features" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 scroll-mt-20">
+      <div class="max-w-3xl mb-10 space-y-2">
+        <span class="badge badge-soft badge-secondary badge-sm uppercase tracking-wider" data-i18n="features_kicker">ความสามารถหลัก</span>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="features_title">
+          ออกแบบเพื่อคุณภาพเสียงและความปลอดภัยระดับสตูดิโอ
+        </h2>
+        <p class="text-base-content/70" data-i18n="features_subtitle">
+          รวมพลังการประมวลผล DSP ความแม่นยำสูง เข้ากับการควบคุมเสียงระดับระบบปฏิบัติการอย่างปลอดภัย
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <!-- Card 1 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-primary/15 text-primary flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <path d="M12 12 16 8"></path>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-primary badge-xs">Mixer &amp; Graphic</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat1_title">โหมด Modern Digital Mixer และ Graphic EQ</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat1_desc">
+              รองรับฟิลเตอร์ครบ 6 ชนิด (LowShelf, Bell, HighShelf, HPF, LPF, Notch) พร้อมกราฟ 2D ลากปรับได้ ปุ่มหมุน Rotary Knobs และสลับเปรียบเทียบ A/B ทันที
+            </p>
+          </div>
+        </article>
+
+        <!-- Card 2 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-secondary/15 text-secondary flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="18" height="12" x="3" y="4" rx="2"></rect>
+                  <line x1="2" x2="22" y1="20" y2="20"></line>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-secondary badge-xs">Cross-Platform</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat2_title">ควบคุมเสียงทั้งระบบแบบ Native</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat2_desc">
+              เชื่อมต่อ PipeWire 1.0+ built-in filter-chain บน Linux ด้วย chunked pw-cli sync แบบไม่สะดุด และสร้างคอนฟิก Equalizer APO โดยตรงบน Windows 10/11
+            </p>
+          </div>
+        </article>
+
+        <!-- Card 3 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-success/15 text-success flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
+                  <path d="m9 12 2 2 4-4"></path>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-success badge-xs">SafetyGuard</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat3_title">สถาปัตยกรรมเสียงที่ปลอดภัยมาก่อน</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat3_desc">
+              สำรองไฟล์ก่อนเขียนทุกครั้ง ป้องกัน Feedback Loop วนลูปเสียงเข้าตัวเอง ถ่ายโอนระดับเสียงไร้เสียงกระชาก และมี Soft-Knee Limiter กันเสียงแตก
+            </p>
+          </div>
+        </article>
+
+        <!-- Card 4 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-accent/15 text-accent flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12h3l3-8 4 16 3-8h5"></path>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-accent badge-xs">64-Band FFT</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat4_title">มาตรวัด Stereo L/R และสเปกตรัม FFT 64 แบนด์</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat4_desc">
+              แสดงผลมิเตอร์ Peak-Hold ซ้าย-ขวาแบบเรียลไทม์ พร้อมกราฟสเปกตรัม 64 แบนด์ เลือกแหล่งสัญญาณได้ทั้ง Live Monitor จากเสียงจริงและ Test Signal
+            </p>
+          </div>
+        </article>
+
+        <!-- Card 5 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-info/15 text-info flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m5 8 6 6"></path>
+                  <path d="m4 14 6-6 2-3"></path>
+                  <path d="M2 5h12"></path>
+                  <path d="M7 2h1"></path>
+                  <path d="m22 22-5-10-5 10"></path>
+                  <path d="M14 18h6"></path>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-info badge-xs">egui 0.38</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat5_title">อินเทอร์เฟซ 2 ภาษา EN / ไทย เต็มรูปแบบ</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat5_desc">
+              พัฒนาด้วย egui 0.38 / eframe 0.38 ใช้แถบหัวหน้าต่างเนทีฟของระบบปฏิบัติการ โหลดฟอนต์ภาษาไทยอัตโนมัติคมชัดทั้งบน Linux และ Windows
+            </p>
+          </div>
+        </article>
+
+        <!-- Card 6 -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <div class="w-10 h-10 rounded-field bg-warning/15 text-warning flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+              </div>
+              <span class="badge badge-soft badge-warning badge-xs">Zero Electron</span>
+            </div>
+            <h3 class="card-title mt-2" data-i18n="feat6_title">เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust</h3>
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat6_desc">
+              คอมไพล์เป็น Native Binary ตัวเดียว ไม่พึ่ง Electron หรือ Runtime หนักๆ พร้อมสถาปัตยกรรมแยก Crate ชัดเจนและสัญญาอนุญาต MIT License
+            </p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 5. Installation & Quickstart -->
+    <section id="install" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 scroll-mt-20">
+      <div class="max-w-3xl mb-8 space-y-2">
+        <span class="badge badge-soft badge-primary badge-sm uppercase tracking-wider" data-i18n="install_kicker">เริ่มต้นใช้งาน</span>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="install_title">
+          ติดตั้งและรัน AuraEQ ในไม่กี่ขั้นตอน
+        </h2>
+        <p class="text-base-content/70" data-i18n="install_subtitle">
+          เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งติดตั้ง ตรวจสอบระบบ และเรียกใช้งาน
+        </p>
+      </div>
+
+      <div role="tablist" class="tabs tabs-box bg-base-200 border border-base-300 p-2">
+        <!-- Tab 1: Linux -->
+        <input
+          type="radio"
+          name="install_tabs"
+          class="tab font-medium"
+          aria-label="Linux (PipeWire)"
+          data-i18n-aria="tab_linux"
+          checked="checked"
+        />
+        <div class="tab-content bg-base-100 border border-base-300 rounded-box p-4 sm:p-6 mt-2 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-lg font-semibold text-base-content" data-i18n="linux_heading">
+                Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)
+              </h3>
+              <p class="text-sm text-base-content/70" data-i18n="linux_desc">
+                ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกติดตั้งไอคอนแอป (.desktop) ได้ตามต้องการ
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline copy-btn"
+              data-copy-target="code-linux"
+              data-i18n="btn_copy"
+            >
+              คัดลอกคำสั่ง
+            </button>
+          </div>
+
+          <div class="mockup-code text-sm overflow-x-auto" id="code-linux">
+            <pre data-prefix="#"><code># 1. Install build &amp; PipeWire/GUI prerequisites (Ubuntu/Zorin/Debian)</code></pre>
+            <pre data-prefix="$"><code>sudo apt update &amp;&amp; sudo apt install -y build-essential pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev libwayland-dev pipewire-bin wireplumber</code></pre>
+            <pre data-prefix="#"><code># 2. Clone repository &amp; run full validation</code></pre>
+            <pre data-prefix="$"><code>git clone https://github.com/pksofttech/AuraEQ.git &amp;&amp; cd AuraEQ</code></pre>
+            <pre data-prefix="$"><code>./scripts/validate.sh</code></pre>
+            <pre data-prefix="#"><code># 3. Build release binary &amp; launch AuraEQ</code></pre>
+            <pre data-prefix="$"><code>cargo build --release -p aura-app --bin auraeq</code></pre>
+            <pre data-prefix="$"><code>./target/release/auraeq</code></pre>
+            <pre data-prefix="#"><code># 4. (Optional) Install desktop launcher shortcut</code></pre>
+            <pre data-prefix="$"><code>./scripts/install-desktop.sh</code></pre>
+          </div>
+        </div>
+
+        <!-- Tab 2: Windows -->
+        <input
+          type="radio"
+          name="install_tabs"
+          class="tab font-medium"
+          aria-label="Windows 10/11 (APO)"
+          data-i18n-aria="tab_windows"
+        />
+        <div class="tab-content bg-base-100 border border-base-300 rounded-box p-4 sm:p-6 mt-2 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-lg font-semibold text-base-content" data-i18n="win_heading">
+                Windows 10 / 11 (Equalizer APO)
+              </h3>
+              <p class="text-sm text-base-content/70" data-i18n="win_desc">
+                ติดตั้ง Rustup (MSVC toolchain) และ Equalizer APO ให้เรียบร้อย จากนั้นคอมไพล์และรันจาก PowerShell
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline copy-btn"
+              data-copy-target="code-windows"
+              data-i18n="btn_copy"
+            >
+              คัดลอกคำสั่ง
+            </button>
+          </div>
+
+          <div class="mockup-code text-sm overflow-x-auto" id="code-windows">
+            <pre data-prefix="#"><code># 1. Prerequisites: Install Rustup (MSVC) &amp; Equalizer APO</code></pre>
+            <pre data-prefix="&gt;"><code>winget install Rustlang.Rustup</code></pre>
+            <pre data-prefix="#"><code># 2. Clone AuraEQ &amp; run in release mode</code></pre>
+            <pre data-prefix="&gt;"><code>git clone https://github.com/pksofttech/AuraEQ.git</code></pre>
+            <pre data-prefix="&gt;"><code>cd AuraEQ</code></pre>
+            <pre data-prefix="&gt;"><code>cargo run --release -p aura-app --bin auraeq</code></pre>
+          </div>
+        </div>
+
+        <!-- Tab 3: CLI & Diagnostics -->
+        <input
+          type="radio"
+          name="install_tabs"
+          class="tab font-medium"
+          aria-label="CLI &amp; Diagnostics"
+          data-i18n-aria="tab_cli"
+        />
+        <div class="tab-content bg-base-100 border border-base-300 rounded-box p-4 sm:p-6 mt-2 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-lg font-semibold text-base-content" data-i18n="cli_heading">
+                คำสั่ง CLI และเครื่องมือตรวจสอบระบบเสียง
+              </h3>
+              <p class="text-sm text-base-content/70" data-i18n="cli_desc">
+                ใช้ตรวจสอบสถานะ Backend รายชื่ออุปกรณ์เสียง หรือทดสอบ Smoke Test ก่อนเปิดหน้าต่าง GUI
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline copy-btn"
+              data-copy-target="code-cli"
+              data-i18n="btn_copy"
+            >
+              คัดลอกคำสั่ง
+            </button>
+          </div>
+
+          <div class="mockup-code text-sm overflow-x-auto" id="code-cli">
+            <pre data-prefix="#"><code># Run non-destructive DSP &amp; pipeline smoke test</code></pre>
+            <pre data-prefix="$"><code>auraeq --smoke-test</code></pre>
+            <pre data-prefix="#"><code># Inspect PipeWire / Equalizer APO backend availability</code></pre>
+            <pre data-prefix="$"><code>auraeq --check-backend</code></pre>
+            <pre data-prefix="#"><code># List discovered playback output devices</code></pre>
+            <pre data-prefix="$"><code>auraeq --list-devices</code></pre>
+            <pre data-prefix="#"><code># Launch GUI with live system sync enabled</code></pre>
+            <pre data-prefix="$"><code>auraeq --live</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Safety & Workflow Section -->
+    <section id="safety" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 scroll-mt-20">
+      <div class="max-w-3xl mb-8 space-y-2">
+        <span class="badge badge-soft badge-info badge-sm uppercase tracking-wider" data-i18n="safety_kicker">ความปลอดภัยของระบบเสียง</span>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="safety_title">
+          ปลอดภัยทุกขั้นตอน ไม่แก้ไฟล์ระบบโดยไม่รับอนุญาต
+        </h2>
+        <p class="text-base-content/70" data-i18n="safety_subtitle">
+          AuraEQ ถูกออกแบบตามหลัก Backup-Before-Write และ Explicit Apply เพื่อป้องกันระบบเสียงล่มหรือเสียงหวีด
+        </p>
+      </div>
+
+      <div role="alert" class="alert alert-soft alert-info mb-8">
+        <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <path d="M12 16v-4"></path>
+          <path d="M12 8h.01"></path>
+        </svg>
+        <div class="text-sm">
+          <span class="font-semibold font-mono">auto_apply_to_system = false</span>
+          <span data-i18n="safety_alert">
+            — ค่าเริ่มต้นจะไม่แก้ไขไฟล์คอนฟิกเสียงของระบบโดยอัตโนมัติ ผู้ใช้ต้องกดยืนยันการปรับใช้ด้วยตัวเองเสมอ และระบบจะตรวจสอบเพื่อป้องกันการวนลูปเสียง (Feedback Loop) ก่อนทุกครั้ง
+          </span>
+        </div>
+      </div>
+
+      <div class="card card-border bg-base-200 border-base-300 p-6 sm:p-8">
+        <ul class="steps steps-vertical lg:steps-horizontal w-full">
+          <li class="step step-primary">
+            <div class="text-left lg:text-center mt-2 px-2">
+              <div class="font-semibold text-base-content" data-i18n="step1_title">1. ดูตัวอย่างคอนฟิก (Preview)</div>
+              <p class="text-xs text-base-content/70 mt-1" data-i18n="step1_desc">ตรวจสอบโค้ด PipeWire / APO และกราฟ EQ ก่อนเขียนลงดิสก์</p>
+            </div>
+          </li>
+          <li class="step step-primary">
+            <div class="text-left lg:text-center mt-2 px-2">
+              <div class="font-semibold text-base-content" data-i18n="step2_title">2. สำรองอัตโนมัติ (Auto Backup)</div>
+              <p class="text-xs text-base-content/70 mt-1" data-i18n="step2_desc">สร้างไฟล์สำรองพร้อมเวลาประทับ (ConfigBackup) ก่อนแก้ไขเสมอ</p>
+            </div>
+          </li>
+          <li class="step step-primary">
+            <div class="text-left lg:text-center mt-2 px-2">
+              <div class="font-semibold text-base-content" data-i18n="step3_title">3. ปรับเสียงสด (Live Tuning)</div>
+              <p class="text-xs text-base-content/70 mt-1" data-i18n="step3_desc">ปรับในโหมด Mixer หรือ Graphic พร้อม Auto-Headroom กันเสียงแตก</p>
+            </div>
+          </li>
+          <li class="step step-primary">
+            <div class="text-left lg:text-center mt-2 px-2">
+              <div class="font-semibold text-base-content" data-i18n="step4_title">4. กู้คืนคลิกเดียว (One-Click Restore)</div>
+              <p class="text-xs text-base-content/70 mt-1" data-i18n="step4_desc">คืนค่าเสียงเดิมของระบบอย่างนุ่มนวล ไร้เสียงกระชากได้ทุกเมื่อ</p>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 7. FAQ Section -->
+    <section id="faq" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 pb-20 scroll-mt-20">
+      <div class="max-w-3xl mb-8 space-y-2">
+        <span class="badge badge-soft badge-accent badge-sm uppercase tracking-wider" data-i18n="faq_kicker">คำถามที่พบบ่อย</span>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="faq_title">
+          ข้อสงสัยยอดนิยมเกี่ยวกับ AuraEQ
+        </h2>
+      </div>
+
+      <div class="space-y-3 max-w-4xl">
+        <div class="collapse collapse-arrow bg-base-200 border border-base-300">
+          <input type="radio" name="auraeq-faq" checked="checked" />
+          <div class="collapse-title font-semibold text-base-content" data-i18n="faq1_q">
+            1. ปิดหน้าต่าง AuraEQ แล้ว EQ ยังทำงานต่อหรือไม่?
+          </div>
+          <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
+            <p data-i18n="faq1_a">
+              ทำงานต่อได้ทันที! บน Linux หากคุณกด Apply ระบบจะสร้างไฟล์คอนฟิก PipeWire filter-chain ให้โหนดเสียงทำงานอยู่ในพื้นหลังของ PipeWire ส่วนบน Windows Equalizer APO จะประมวลผลในเลเยอร์ Audio Processing Object ของระบบแม้ปิดหน้าต่าง AuraEQ แล้ว
+            </p>
+          </div>
+        </div>
+
+        <div class="collapse collapse-arrow bg-base-200 border border-base-300">
+          <input type="radio" name="auraeq-faq" />
+          <div class="collapse-title font-semibold text-base-content" data-i18n="faq2_q">
+            2. ทำไม AuraEQ ถึงช่วยป้องกันเสียงแตก (Clipping) และเสียงกระชาก (Volume Spikes)?
+          </div>
+          <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
+            <p data-i18n="faq2_a">
+              AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์สูงสุดของกราฟ EQ เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน
+            </p>
+          </div>
+        </div>
+
+        <div class="collapse collapse-arrow bg-base-200 border border-base-300">
+          <input type="radio" name="auraeq-faq" />
+          <div class="collapse-title font-semibold text-base-content" data-i18n="faq3_q">
+            3. Live Monitor ต่างจาก Synthetic Test Signal อย่างไร?
+          </div>
+          <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
+            <p data-i18n="faq3_a">
+              Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์และมิเตอร์ L/R แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง
+            </p>
+          </div>
+        </div>
+
+        <div class="collapse collapse-arrow bg-base-200 border border-base-300">
+          <input type="radio" name="auraeq-faq" />
+          <div class="collapse-title font-semibold text-base-content" data-i18n="faq4_q">
+            4. ถ้า Fork โปรเจกต์นี้ไป อยากเปิดหน้าเว็บ GitHub Pages ของตัวเองต้องทำอย่างไร?
+          </div>
+          <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
+            <p data-i18n="faq4_a">
+              เข้าไปที่ Settings &gt; Pages ใน GitHub Repository ของคุณ แล้วเปลี่ยน Source เป็น "GitHub Actions" จากนั้นแก้ไขคำว่า YOUR_USERNAME ในไฟล์ docs/index.html และ push ขึ้น branch main เวิร์กโฟลว์ .github/workflows/pages.yml จะ Deploy หน้านี้ให้อัตโนมัติทันที
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 8. Footer -->
+  <footer class="border-t border-base-300 bg-base-200 text-base-content">
+    <div class="footer sm:footer-horizontal mx-auto max-w-7xl p-10">
+      <aside class="space-y-2 max-w-xs">
+        <div class="flex items-center gap-2.5">
+          <img src="./auraeq.svg" alt="AuraEQ Logo" class="w-9 h-9 rounded-lg" />
+          <span class="text-lg font-bold tracking-tight">AuraEQ</span>
+        </div>
+        <p class="text-sm text-base-content/70" data-i18n="footer_tagline">
+          Modern Digital Mixer &amp; System-Wide 10-Band Equalizer เขียนด้วย Pure Rust 100% ปลอดภัย ไร้ unsafe code
+        </p>
+        <p class="text-xs text-base-content/50">MIT License • Rust Edition 2024</p>
+      </aside>
+
+      <nav aria-label="Documentation links">
+        <h6 class="footer-title" data-i18n="footer_docs">เอกสารทางเทคนิค</h6>
+        <a href="https://github.com/pksofttech/AuraEQ/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer" class="link link-hover">ARCHITECTURE.md</a>
+        <a href="https://github.com/pksofttech/AuraEQ/blob/main/docs/PIPEWIRE_GUIDE.md" target="_blank" rel="noopener noreferrer" class="link link-hover">PIPEWIRE_GUIDE.md</a>
+        <a href="https://github.com/pksofttech/AuraEQ/blob/main/docs/WINDOWS_APO_GUIDE.md" target="_blank" rel="noopener noreferrer" class="link link-hover">WINDOWS_APO_GUIDE.md</a>
+      </nav>
+
+      <nav aria-label="Section links">
+        <h6 class="footer-title" data-i18n="footer_project">นำทางหน้าเว็บ</h6>
+        <a href="#features" class="link link-hover" data-i18n="nav_features">ฟีเจอร์หลัก</a>
+        <a href="#demo" class="link link-hover" data-i18n="nav_demo">ทดลองปรับ EQ</a>
+        <a href="#install" class="link link-hover" data-i18n="nav_install">การติดตั้ง</a>
+        <a href="#faq" class="link link-hover" data-i18n="nav_faq">คำถามที่พบบ่อย</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- Toast feedback for Copy actions -->
+  <div id="copyToast" class="toast toast-end toast-bottom z-50 hidden" role="status" aria-live="polite">
+    <div class="alert alert-success py-2.5 px-4 text-sm font-medium shadow-lg">
+      <span id="copyToastText">คัดลอกคำสั่งแล้ว!</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* ========================
+         1. Bilingual i18n Engine
+         ======================== */
+      const TRANSLATIONS = {
+        th: {
+          nav_features: "ฟีเจอร์หลัก",
+          nav_demo: "ทดลองปรับ EQ",
+          nav_install: "การติดตั้ง",
+          nav_safety: "ความปลอดภัย",
+          nav_faq: "คำถามที่พบบ่อย",
+          hero_badge: "100% Safe Rust • PipeWire & Equalizer APO",
+          hero_title: "ปรับแต่งเสียงระดับสตูดิโอ ทั้งระบบปฏิบัติการด้วย Pure Rust",
+          hero_subtitle:
+            "AuraEQ คือ Modern Digital Mixer & System-Wide 10-Band Parametric EQ ที่เขียนด้วย Rust 100% ไร้ unsafe code ทำงานลื่นไหลทั้งบน Linux (PipeWire) และ Windows (Equalizer APO) พร้อมระบบป้องกันเสียงแตกและสำรองไฟล์อัตโนมัติ",
+          hero_cta_install: "เริ่มติดตั้งใช้งาน",
+          hero_cta_demo: "ลองหมุน EQ สด",
+          demo_title: "กราฟตอบสนองความถี่ RBJ Biquad 10 แบนด์ (สด)",
+          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
+          demo_reset: "รีเซ็ต Flat",
+          preset_flat: "Flat",
+          preset_bass_boost: "Bass Boost",
+          preset_super_bass: "Super Bass",
+          preset_broadcast_hpf: "Broadcast HPF",
+          preset_studio_shelf: "Studio Shelf",
+          preset_laptop: "Laptop Speakers",
+          stat_unsafe_title: "ความปลอดภัยหน่วยความจำ",
+          stat_bands_title: "เอนจิน Parametric",
+          stat_bands_desc: "ฟิลเตอร์ 6 ชนิด + HPF/LPF",
+          stat_presets_title: "พรีเซ็ตในตัว",
+          stat_presets_desc: "+ โปรไฟล์ JSON / TOML",
+          stat_dsp_title: "DSP ความแม่นยำสูง",
+          stat_dsp_desc: "RBJ Biquad • สเตอริโอ L/R เรียลไทม์",
+          features_kicker: "ความสามารถหลัก",
+          features_title: "ออกแบบเพื่อคุณภาพเสียงและความปลอดภัยระดับสตูดิโอ",
+          features_subtitle: "รวมพลังการประมวลผล DSP ความแม่นยำสูง เข้ากับการควบคุมเสียงระดับระบบปฏิบัติการอย่างปลอดภัย",
+          feat1_title: "โหมด Modern Digital Mixer และ Graphic EQ",
+          feat1_desc:
+            "รองรับฟิลเตอร์ครบ 6 ชนิด (LowShelf, Bell, HighShelf, HPF, LPF, Notch) พร้อมกราฟ 2D ลากปรับได้ ปุ่มหมุน Rotary Knobs และสลับเปรียบเทียบ A/B ทันที",
+          feat2_title: "ควบคุมเสียงทั้งระบบแบบ Native",
+          feat2_desc:
+            "เชื่อมต่อ PipeWire 1.0+ built-in filter-chain บน Linux ด้วย chunked pw-cli sync แบบไม่สะดุด และสร้างคอนฟิก Equalizer APO โดยตรงบน Windows 10/11",
+          feat3_title: "สถาปัตยกรรมเสียงที่ปลอดภัยมาก่อน",
+          feat3_desc:
+            "สำรองไฟล์ก่อนเขียนทุกครั้ง ป้องกัน Feedback Loop วนลูปเสียงเข้าตัวเอง ถ่ายโอนระดับเสียงไร้เสียงกระชาก และมี Soft-Knee Limiter กันเสียงแตก",
+          feat4_title: "มาตรวัด Stereo L/R และสเปกตรัม FFT 64 แบนด์",
+          feat4_desc:
+            "แสดงผลมิเตอร์ Peak-Hold ซ้าย-ขวาแบบเรียลไทม์ พร้อมกราฟสเปกตรัม 64 แบนด์ เลือกแหล่งสัญญาณได้ทั้ง Live Monitor จากเสียงจริงและ Test Signal",
+          feat5_title: "อินเทอร์เฟซ 2 ภาษา EN / ไทย เต็มรูปแบบ",
+          feat5_desc:
+            "พัฒนาด้วย egui 0.38 / eframe 0.38 ใช้แถบหัวหน้าต่างเนทีฟของระบบปฏิบัติการ โหลดฟอนต์ภาษาไทยอัตโนมัติคมชัดทั้งบน Linux และ Windows",
+          feat6_title: "เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust",
+          feat6_desc:
+            "คอมไพล์เป็น Native Binary ตัวเดียว ไม่พึ่ง Electron หรือ Runtime หนักๆ พร้อมสถาปัตยกรรมแยก Crate ชัดเจนและสัญญาอนุญาต MIT License",
+          install_kicker: "เริ่มต้นใช้งาน",
+          install_title: "ติดตั้งและรัน AuraEQ ในไม่กี่ขั้นตอน",
+          install_subtitle: "เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งติดตั้ง ตรวจสอบระบบ และเรียกใช้งาน",
+          tab_linux: "Linux (PipeWire)",
+          tab_windows: "Windows 10/11 (APO)",
+          tab_cli: "CLI & ตรวจสอบระบบ",
+          linux_heading: "Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)",
+          linux_desc: "ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกติดตั้งไอคอนแอป (.desktop) ได้ตามต้องการ",
+          win_heading: "Windows 10 / 11 (Equalizer APO)",
+          win_desc: "ติดตั้ง Rustup (MSVC toolchain) และ Equalizer APO ให้เรียบร้อย จากนั้นคอมไพล์และรันจาก PowerShell",
+          cli_heading: "คำสั่ง CLI และเครื่องมือตรวจสอบระบบเสียง",
+          cli_desc: "ใช้ตรวจสอบสถานะ Backend รายชื่ออุปกรณ์เสียง หรือทดสอบ Smoke Test ก่อนเปิดหน้าต่าง GUI",
+          btn_copy: "คัดลอกคำสั่ง",
+          btn_copied: "คัดลอกแล้ว!",
+          safety_kicker: "ความปลอดภัยของระบบเสียง",
+          safety_title: "ปลอดภัยทุกขั้นตอน ไม่แก้ไฟล์ระบบโดยไม่รับอนุญาต",
+          safety_subtitle: "AuraEQ ถูกออกแบบตามหลัก Backup-Before-Write และ Explicit Apply เพื่อป้องกันระบบเสียงล่มหรือเสียงหวีด",
+          safety_alert:
+            " — ค่าเริ่มต้นจะไม่แก้ไขไฟล์คอนฟิกเสียงของระบบโดยอัตโนมัติ ผู้ใช้ต้องกดยืนยันการปรับใช้ด้วยตัวเองเสมอ และระบบจะตรวจสอบเพื่อป้องกันการวนลูปเสียง (Feedback Loop) ก่อนทุกครั้ง",
+          step1_title: "1. ดูตัวอย่างคอนฟิก (Preview)",
+          step1_desc: "ตรวจสอบโค้ด PipeWire / APO และกราฟ EQ ก่อนเขียนลงดิสก์",
+          step2_title: "2. สำรองอัตโนมัติ (Auto Backup)",
+          step2_desc: "สร้างไฟล์สำรองพร้อมเวลาประทับ (ConfigBackup) ก่อนแก้ไขเสมอ",
+          step3_title: "3. ปรับเสียงสด (Live Tuning)",
+          step3_desc: "ปรับในโหมด Mixer หรือ Graphic พร้อม Auto-Headroom กันเสียงแตก",
+          step4_title: "4. กู้คืนคลิกเดียว (One-Click Restore)",
+          step4_desc: "คืนค่าเสียงเดิมของระบบอย่างนุ่มนวล ไร้เสียงกระชากได้ทุกเมื่อ",
+          faq_kicker: "คำถามที่พบบ่อย",
+          faq_title: "ข้อสงสัยยอดนิยมเกี่ยวกับ AuraEQ",
+          faq1_q: "1. ปิดหน้าต่าง AuraEQ แล้ว EQ ยังทำงานต่อหรือไม่?",
+          faq1_a:
+            "ทำงานต่อได้ทันที! บน Linux หากคุณกด Apply ระบบจะสร้างไฟล์คอนฟิก PipeWire filter-chain ให้โหนดเสียงทำงานอยู่ในพื้นหลังของ PipeWire ส่วนบน Windows Equalizer APO จะประมวลผลในเลเยอร์ Audio Processing Object ของระบบแม้ปิดหน้าต่าง AuraEQ แล้ว",
+          faq2_q: "2. ทำไม AuraEQ ถึงช่วยป้องกันเสียงแตก (Clipping) และเสียงกระชาก (Volume Spikes)?",
+          faq2_a:
+            "AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์สูงสุดของกราฟ EQ เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน",
+          faq3_q: "3. Live Monitor ต่างจาก Synthetic Test Signal อย่างไร?",
+          faq3_a:
+            "Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์และมิเตอร์ L/R แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง",
+          faq4_q: "4. ถ้า Fork โปรเจกต์นี้ไป อยากเปิดหน้าเว็บ GitHub Pages ของตัวเองต้องทำอย่างไร?",
+          faq4_a:
+            "เข้าไปที่ Settings > Pages ใน GitHub Repository ของคุณ แล้วเปลี่ยน Source เป็น \"GitHub Actions\" จากนั้นแก้ไขคำว่า YOUR_USERNAME ในไฟล์ docs/index.html และ push ขึ้น branch main เวิร์กโฟลว์ .github/workflows/pages.yml จะ Deploy หน้านี้ให้อัตโนมัติทันที",
+          footer_tagline: "Modern Digital Mixer & System-Wide 10-Band Equalizer เขียนด้วย Pure Rust 100% ปลอดภัย ไร้ unsafe code",
+          footer_docs: "เอกสารทางเทคนิค",
+          footer_project: "นำทางหน้าเว็บ",
+          headroom_label: "Auto-Headroom",
+        },
+        en: {
+          nav_features: "Features",
+          nav_demo: "Live EQ Demo",
+          nav_install: "Install",
+          nav_safety: "Safety",
+          nav_faq: "FAQ",
+          hero_badge: "100% Safe Rust • PipeWire & Equalizer APO",
+          hero_title: "Studio-Grade System-Wide EQ Built in Pure Rust",
+          hero_subtitle:
+            "AuraEQ is a modern digital mixer and 10-band parametric/graphic equalizer written in 100% safe Rust with zero unsafe code. Runs natively on Linux (PipeWire) and Windows (Equalizer APO) with backup-before-write safety.",
+          hero_cta_install: "Get Started",
+          hero_cta_demo: "Try Live EQ",
+          demo_title: "Interactive 10-Band RBJ Biquad Curve",
+          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
+          demo_reset: "Reset Flat",
+          preset_flat: "Flat",
+          preset_bass_boost: "Bass Boost",
+          preset_super_bass: "Super Bass",
+          preset_broadcast_hpf: "Broadcast HPF",
+          preset_studio_shelf: "Studio Shelf",
+          preset_laptop: "Laptop Speakers",
+          stat_unsafe_title: "Memory Safety",
+          stat_bands_title: "Parametric Engine",
+          stat_bands_desc: "6 Filter Types + HPF/LPF",
+          stat_presets_title: "Built-in Presets",
+          stat_presets_desc: "+ JSON / TOML Profiles",
+          stat_dsp_title: "Precision DSP",
+          stat_dsp_desc: "RBJ Biquad • Real-time Stereo L/R",
+          features_kicker: "Core Capabilities",
+          features_title: "Engineered for Audio Fidelity & System Safety",
+          features_subtitle: "High-precision deterministic DSP paired with safe, native OS audio integration.",
+          feat1_title: "Modern Digital Mixer & Graphic Modes",
+          feat1_desc:
+            "Full 6-filter parametric support (LowShelf, Bell, HighShelf, HPF, LPF, Notch), interactive 2D response curve, rotary knobs, and instant A/B comparison.",
+          feat2_title: "Native System-Wide Audio Integration",
+          feat2_desc:
+            "Drives PipeWire 1.0+ built-in filter-chain on Linux with glitch-free chunked pw-cli sync and generates clean Equalizer APO configs on Windows 10/11.",
+          feat3_title: "Safety-First Audio Architecture",
+          feat3_desc:
+            "Automatic timestamped backups before every write, feedback-loop prevention, spike-free volume handoff & restore, plus a soft-knee limiter.",
+          feat4_title: "Stereo L/R Peak-Hold & 64-Band FFT Spectrum",
+          feat4_desc:
+            "Real-time left/right peak-hold meters and a smooth 64-band FFT spectrum analyzer supporting both Live System Monitor and Synthetic Test Signal.",
+          feat5_title: "Bilingual EN / ไทย Native Desktop UI",
+          feat5_desc:
+            "Built with egui 0.38 / eframe 0.38 using native OS window decorations and automatic system font loading for crisp Thai and English typography.",
+          feat6_title: "Fast, Lightweight Pure Rust",
+          feat6_desc:
+            "Single native binary with zero Electron overhead, strict multi-crate boundaries, full validation suite, and permissive MIT License.",
+          install_kicker: "Quickstart",
+          install_title: "Install & Run AuraEQ in Minutes",
+          install_subtitle: "Choose your platform to view prerequisites, build commands, and CLI diagnostics.",
+          tab_linux: "Linux (PipeWire)",
+          tab_windows: "Windows 10/11 (APO)",
+          tab_cli: "CLI & Diagnostics",
+          linux_heading: "Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)",
+          linux_desc: "Install system prerequisites, validate the workspace, compile release binary, and optionally install the desktop shortcut.",
+          win_heading: "Windows 10 / 11 (Equalizer APO)",
+          win_desc: "Install Rustup (MSVC toolchain) and Equalizer APO, then build and launch directly from PowerShell.",
+          cli_heading: "CLI Commands & Audio Diagnostics",
+          cli_desc: "Verify backend availability, inspect output devices, or run a non-destructive smoke test before launching the GUI.",
+          btn_copy: "Copy",
+          btn_copied: "Copied!",
+          safety_kicker: "System Audio Safety",
+          safety_title: "Safe by Default — Never Modifies Your Audio Without Consent",
+          safety_subtitle: "AuraEQ enforces Backup-Before-Write and Explicit Apply to prevent broken configs or audio feedback.",
+          safety_alert:
+            " — By default, AuraEQ never writes to system audio directories automatically. Applying is always explicit and guarded against self-routing feedback loops.",
+          step1_title: "1. Preview Config",
+          step1_desc: "Inspect generated PipeWire or APO config and curve before writing.",
+          step2_title: "2. Automatic Backup",
+          step2_desc: "Creates a timestamped ConfigBackup before modifying any system file.",
+          step3_title: "3. Live Tuning",
+          step3_desc: "Shape sound in Mixer or Graphic mode with Auto-Headroom protection.",
+          step4_title: "4. One-Click Restore",
+          step4_desc: "Cleanly revert to your previous OS audio state with zero volume spikes.",
+          faq_kicker: "FAQ",
+          faq_title: "Frequently Asked Questions",
+          faq1_q: "1. Does the EQ stay active after closing AuraEQ?",
+          faq1_a:
+            "Yes. On Linux, applying writes a PipeWire filter-chain configuration so PipeWire continues processing audio in the background. On Windows, Equalizer APO applies the generated config inside the OS audio pipeline even after closing AuraEQ.",
+          faq2_q: "2. How does AuraEQ prevent clipping and sudden volume spikes?",
+          faq2_a:
+            "AuraEQ calculates recommended Auto-Headroom preamp compensation from your curve's maximum boost, protects peaks with a soft-knee limiter in the DSP path, and safely transfers sink volume during PipeWire handoff and restore.",
+          faq3_q: "3. What is the difference between Live Monitor and Test Signal?",
+          faq3_a:
+            "Live Monitor captures your actual system playback stream to drive the 64-band FFT spectrum and Stereo L/R meters in real time. Synthetic Test Signal generates deterministic internal DSP tones so you can verify EQ shaping without playing media.",
+          faq4_q: "4. How can I publish my own fork on GitHub Pages?",
+          faq4_a:
+            "Open Settings > Pages in your forked GitHub repository, set Source to \"GitHub Actions\", replace YOUR_USERNAME in docs/index.html, and push to main. The included .github/workflows/pages.yml workflow deploys docs/ automatically.",
+          footer_tagline: "Modern Digital Mixer & System-Wide 10-Band Equalizer written in 100% safe Pure Rust.",
+          footer_docs: "Documentation",
+          footer_project: "Navigation",
+          headroom_label: "Auto-Headroom",
+        },
+      };
+
+      const LANG_KEY = "auraeq_site_lang";
+      const THEME_KEY = "auraeq_site_theme";
+      let currentLang = localStorage.getItem(LANG_KEY) === "en" ? "en" : "th";
+
+      function applyLanguage(lang) {
+        currentLang = lang === "en" ? "en" : "th";
+        localStorage.setItem(LANG_KEY, currentLang);
+        document.documentElement.lang = currentLang;
+
+        const dict = TRANSLATIONS[currentLang];
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (key && dict[key] !== undefined) {
+            el.textContent = dict[key];
+          }
+        });
+        document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+          const key = el.getAttribute("data-i18n-aria");
+          if (key && dict[key] !== undefined) {
+            el.setAttribute("aria-label", dict[key]);
+          }
+        });
+
+        const langBtn = document.getElementById("langToggle");
+        if (langBtn) {
+          langBtn.textContent = currentLang === "th" ? "EN / ไทย" : "ไทย / EN";
+        }
+        updateHeadroomLabel();
+      }
+
+      /* ========================
+         2. Theme Switcher (aura / light)
+         ======================== */
+      function applyTheme(theme) {
+        const next = theme === "light" ? "light" : "aura";
+        document.documentElement.setAttribute("data-theme", next);
+        localStorage.setItem(THEME_KEY, next);
+        const sun = document.getElementById("themeIconSun");
+        const moon = document.getElementById("themeIconMoon");
+        if (sun && moon) {
+          sun.classList.toggle("hidden", next === "light");
+          moon.classList.toggle("hidden", next !== "light");
+        }
+      }
+
+      const savedTheme = localStorage.getItem(THEME_KEY) || "aura";
+      applyTheme(savedTheme);
+
+      document.getElementById("themeToggle")?.addEventListener("click", () => {
+        const active = document.documentElement.getAttribute("data-theme");
+        applyTheme(active === "aura" ? "light" : "aura");
+      });
+
+      document.getElementById("langToggle")?.addEventListener("click", () => {
+        applyLanguage(currentLang === "th" ? "en" : "th");
+      });
+
+      /* ========================
+         3. Interactive 10-Band RBJ Biquad EQ Demo
+         ======================== */
+      const SAMPLE_RATE = 48000;
+      const MIN_FREQ = 20;
+      const MAX_FREQ = 20000;
+      const MIN_DB = -15;
+      const MAX_DB = 15;
+      const SVG_W = 640;
+      const SVG_H = 210;
+      const PAD = { top: 14, right: 16, bottom: 24, left: 36 };
+      const PLOT_W = SVG_W - PAD.left - PAD.right;
+      const PLOT_H = SVG_H - PAD.top - PAD.bottom;
+
+      const BANDS = [
+        { freq: 45, label: "45", type: "lowshelf", q: 0.707 },
+        { freq: 80, label: "80", type: "peaking", q: 1.41 },
+        { freq: 160, label: "160", type: "peaking", q: 1.41 },
+        { freq: 320, label: "320", type: "peaking", q: 1.41 },
+        { freq: 640, label: "640", type: "peaking", q: 1.41 },
+        { freq: 1250, label: "1.2k", type: "peaking", q: 1.41 },
+        { freq: 2500, label: "2.5k", type: "peaking", q: 1.41 },
+        { freq: 5000, label: "5k", type: "peaking", q: 1.41 },
+        { freq: 8000, label: "8k", type: "peaking", q: 1.41 },
+        { freq: 12000, label: "12k", type: "highshelf", q: 0.707 },
+      ];
+
+      const PRESETS = {
+        flat: { gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], hpf: false },
+        bass_boost: { gains: [5.5, 4.0, 2.0, 0.0, -0.5, 0.0, 1.0, 1.5, 1.5, 1.0], hpf: false },
+        super_bass: { gains: [8.5, 6.0, 2.5, -1.0, -1.5, 0.0, 1.5, 2.0, 2.0, 1.5], hpf: false },
+        broadcast_hpf: { gains: [0.0, -2.0, -1.5, 1.5, 2.5, 3.0, 2.0, 1.0, 0.5, 0.0], hpf: true },
+        studio_shelf: { gains: [2.0, 0.5, 0.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5], hpf: false },
+        laptop_speakers: { gains: [-3.0, 2.5, 3.0, 1.0, 0.0, 1.5, 2.5, 2.0, 1.5, 1.0], hpf: true },
+      };
+
+      let bandGains = [...PRESETS.studio_shelf.gains];
+      let hpfEnabled = PRESETS.studio_shelf.hpf;
+      let activePreset = "studio_shelf";
+      let lastRecommendedHeadroom = 0;
+
+      function computeBiquadCoeffs(type, freq, gainDb, q) {
+        const w0 = (2 * Math.PI * freq) / SAMPLE_RATE;
+        const cosW = Math.cos(w0);
+        const sinW = Math.sin(w0);
+        const A = Math.pow(10, gainDb / 40);
+        const alpha = sinW / (2 * q);
+
+        if (type === "highpass") {
+          const b0 = (1 + cosW) / 2;
+          const b1 = -(1 + cosW);
+          const b2 = (1 + cosW) / 2;
+          const a0 = 1 + alpha;
+          const a1 = -2 * cosW;
+          const a2 = 1 - alpha;
+          return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+        }
+
+        if (Math.abs(gainDb) < 1e-4) {
+          return { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0 };
+        }
+
+        if (type === "lowshelf") {
+          const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+          const b0 = A * (A + 1 - (A - 1) * cosW + twoSqrtAAlpha);
+          const b1 = 2 * A * (A - 1 - (A + 1) * cosW);
+          const b2 = A * (A + 1 - (A - 1) * cosW - twoSqrtAAlpha);
+          const a0 = A + 1 + (A - 1) * cosW + twoSqrtAAlpha;
+          const a1 = -2 * (A - 1 + (A + 1) * cosW);
+          const a2 = A + 1 + (A - 1) * cosW - twoSqrtAAlpha;
+          return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+        }
+
+        if (type === "highshelf") {
+          const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+          const b0 = A * (A + 1 + (A - 1) * cosW + twoSqrtAAlpha);
+          const b1 = -2 * A * (A - 1 + (A + 1) * cosW);
+          const b2 = A * (A + 1 + (A - 1) * cosW - twoSqrtAAlpha);
+          const a0 = A + 1 - (A - 1) * cosW + twoSqrtAAlpha;
+          const a1 = 2 * (A - 1 - (A + 1) * cosW);
+          const a2 = A + 1 - (A - 1) * cosW - twoSqrtAAlpha;
+          return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+        }
+
+        // Peaking EQ
+        const b0 = 1 + alpha * A;
+        const b1 = -2 * cosW;
+        const b2 = 1 - alpha * A;
+        const a0 = 1 + alpha / A;
+        const a1 = -2 * cosW;
+        const a2 = 1 - alpha / A;
+        return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+      }
+
+      function evaluateChainDb(filters, freq) {
+        const w = (2 * Math.PI * freq) / SAMPLE_RATE;
+        const cw = Math.cos(w);
+        const sw = Math.sin(w);
+        const c2w = Math.cos(2 * w);
+        const s2w = Math.sin(2 * w);
+
+        let totalDb = 0;
+        for (let i = 0; i < filters.length; i++) {
+          const c = filters[i];
+          const numRe = c.b0 + c.b1 * cw + c.b2 * c2w;
+          const numIm = -c.b1 * sw - c.b2 * s2w;
+          const denRe = 1 + c.a1 * cw + c.a2 * c2w;
+          const denIm = -c.a1 * sw - c.a2 * s2w;
+          const magSq = (numRe * numRe + numIm * numIm) / Math.max(denRe * denRe + denIm * denIm, 1e-18);
+          totalDb += 10 * Math.log10(Math.max(magSq, 1e-12));
+        }
+        return totalDb;
+      }
+
+      function freqToX(freq) {
+        const t = Math.log10(freq / MIN_FREQ) / Math.log10(MAX_FREQ / MIN_FREQ);
+        return PAD.left + t * PLOT_W;
+      }
+
+      function dbToY(db) {
+        const clamped = Math.max(MIN_DB, Math.min(MAX_DB, db));
+        const t = (MAX_DB - clamped) / (MAX_DB - MIN_DB);
+        return PAD.top + t * PLOT_H;
+      }
+
+      function buildStaticGrid() {
+        const gridLayer = document.getElementById("eqGridLayer");
+        if (!gridLayer) return;
+
+        const svgNS = "http://www.w3.org/2000/svg";
+        const gridFreqs = [
+          { f: 30, text: "30" },
+          { f: 60, text: "60" },
+          { f: 125, text: "125" },
+          { f: 250, text: "250" },
+          { f: 500, text: "500" },
+          { f: 1000, text: "1k" },
+          { f: 2000, text: "2k" },
+          { f: 4000, text: "4k" },
+          { f: 8000, text: "8k" },
+          { f: 16000, text: "16k" },
+        ];
+        const gridDbs = [12, 6, 0, -6, -12];
+
+        gridDbs.forEach((db) => {
+          const y = dbToY(db);
+          const line = document.createElementNS(svgNS, "line");
+          line.setAttribute("x1", String(PAD.left));
+          line.setAttribute("x2", String(PAD.left + PLOT_W));
+          line.setAttribute("y1", y.toFixed(1));
+          line.setAttribute("y2", y.toFixed(1));
+          line.setAttribute("stroke", "currentColor");
+          line.setAttribute("stroke-opacity", db === 0 ? "0.35" : "0.10");
+          line.setAttribute("stroke-width", db === 0 ? "1.25" : "1");
+          if (db === 0) line.setAttribute("stroke-dasharray", "4 4");
+          gridLayer.appendChild(line);
+
+          const label = document.createElementNS(svgNS, "text");
+          label.setAttribute("x", String(PAD.left - 6));
+          label.setAttribute("y", (y + 3.5).toFixed(1));
+          label.setAttribute("text-anchor", "end");
+          label.setAttribute("fill", "currentColor");
+          label.setAttribute("fill-opacity", "0.55");
+          label.setAttribute("font-size", "9.5");
+          label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
+          label.textContent = db > 0 ? `+${db}` : `${db}`;
+          gridLayer.appendChild(label);
+        });
+
+        gridFreqs.forEach(({ f, text }) => {
+          const x = freqToX(f);
+          const line = document.createElementNS(svgNS, "line");
+          line.setAttribute("x1", x.toFixed(1));
+          line.setAttribute("x2", x.toFixed(1));
+          line.setAttribute("y1", String(PAD.top));
+          line.setAttribute("y2", String(PAD.top + PLOT_H));
+          line.setAttribute("stroke", "currentColor");
+          line.setAttribute("stroke-opacity", "0.09");
+          line.setAttribute("stroke-width", "1");
+          gridLayer.appendChild(line);
+
+          const label = document.createElementNS(svgNS, "text");
+          label.setAttribute("x", x.toFixed(1));
+          label.setAttribute("y", String(SVG_H - 6));
+          label.setAttribute("text-anchor", "middle");
+          label.setAttribute("fill", "currentColor");
+          label.setAttribute("fill-opacity", "0.55");
+          label.setAttribute("font-size", "9.5");
+          label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
+          label.textContent = text;
+          gridLayer.appendChild(label);
+        });
+      }
+
+      function updateHeadroomLabel() {
+        const badge = document.getElementById("headroomBadge");
+        if (!badge) return;
+        const label = TRANSLATIONS[currentLang].headroom_label;
+        const val = lastRecommendedHeadroom > 0.05 ? `-${lastRecommendedHeadroom.toFixed(1)}` : "0.0";
+        badge.textContent = `${label}: ${val} dB`;
+        badge.classList.remove("badge-info", "badge-warning");
+        badge.classList.add(lastRecommendedHeadroom >= 4.0 ? "badge-warning" : "badge-info");
+      }
+
+      function renderEqCurve() {
+        const filters = BANDS.map((band, idx) => computeBiquadCoeffs(band.type, band.freq, bandGains[idx], band.q));
+        if (hpfEnabled) {
+          filters.unshift(computeBiquadCoeffs("highpass", 80, 0, 0.7071));
+        }
+
+        const samples = 180;
+        let pathD = "";
+        let maxCurveDb = 0;
+
+        for (let i = 0; i <= samples; i++) {
+          const t = i / samples;
+          const freq = MIN_FREQ * Math.pow(MAX_FREQ / MIN_FREQ, t);
+          const db = evaluateChainDb(filters, freq);
+          if (db > maxCurveDb) maxCurveDb = db;
+          const x = freqToX(freq);
+          const y = dbToY(db);
+          pathD += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+        }
+
+        const zeroY = dbToY(0);
+        const startX = freqToX(MIN_FREQ).toFixed(1);
+        const endX = freqToX(MAX_FREQ).toFixed(1);
+        const fillD = `${pathD} L ${endX} ${zeroY.toFixed(1)} L ${startX} ${zeroY.toFixed(1)} Z`;
+
+        document.getElementById("eqCurvePath")?.setAttribute("d", pathD);
+        document.getElementById("eqFillPath")?.setAttribute("d", fillD);
+
+        const nodesLayer = document.getElementById("eqNodesLayer");
+        if (nodesLayer) {
+          const svgNS = "http://www.w3.org/2000/svg";
+          nodesLayer.innerHTML = "";
+          BANDS.forEach((band, idx) => {
+            const x = freqToX(band.freq);
+            const y = dbToY(evaluateChainDb(filters, band.freq));
+            const circle = document.createElementNS(svgNS, "circle");
+            circle.setAttribute("cx", x.toFixed(1));
+            circle.setAttribute("cy", y.toFixed(1));
+            circle.setAttribute("r", Math.abs(bandGains[idx]) > 0.05 ? "4.2" : "3");
+            circle.setAttribute("fill", "var(--color-base-100)");
+            circle.setAttribute("stroke", idx === 0 || idx === 9 ? "var(--color-secondary)" : "var(--color-primary)");
+            circle.setAttribute("stroke-width", "2");
+            nodesLayer.appendChild(circle);
+          });
+        }
+
+        lastRecommendedHeadroom = Math.min(Math.max(0, maxCurveDb), 15);
+        updateHeadroomLabel();
+        updatePresetButtons();
+      }
+
+      function updatePresetButtons() {
+        document.querySelectorAll(".preset-btn").forEach((btn) => {
+          const name = btn.getAttribute("data-preset");
+          const isActive = name === activePreset;
+          btn.classList.toggle("btn-primary", isActive);
+          btn.classList.toggle("btn-soft", !isActive);
+        });
+      }
+
+      function buildSliders() {
+        const grid = document.getElementById("eqSlidersGrid");
+        if (!grid) return;
+        grid.innerHTML = "";
+
+        BANDS.forEach((band, idx) => {
+          const col = document.createElement("div");
+          col.className = "flex flex-col items-center gap-1 rounded-field bg-base-200/70 border border-base-300/80 py-2 px-1";
+
+          const valEl = document.createElement("span");
+          valEl.id = `bandVal-${idx}`;
+          valEl.className = "text-[10px] font-mono font-semibold text-primary tabular-nums";
+          valEl.textContent = formatDb(bandGains[idx]);
+
+          const wrap = document.createElement("div");
+          wrap.className = "eq-slider-wrap";
+
+          const input = document.createElement("input");
+          input.type = "range";
+          input.min = "-12";
+          input.max = "12";
+          input.step = "0.5";
+          input.value = String(bandGains[idx]);
+          input.id = `bandSlider-${idx}`;
+          input.className = `range range-xs ${idx === 0 || idx === 9 ? "range-secondary" : "range-primary"} eq-slider-vertical`;
+          input.setAttribute("aria-label", `${band.freq} Hz gain in dB`);
+
+          input.addEventListener("input", () => {
+            bandGains[idx] = parseFloat(input.value);
+            valEl.textContent = formatDb(bandGains[idx]);
+            activePreset = null;
+            renderEqCurve();
+          });
+
+          wrap.appendChild(input);
+
+          const freqEl = document.createElement("span");
+          freqEl.className = "text-[10px] font-mono text-base-content/70";
+          freqEl.textContent = band.label;
+
+          col.appendChild(valEl);
+          col.appendChild(wrap);
+          col.appendChild(freqEl);
+          grid.appendChild(col);
+        });
+      }
+
+      function formatDb(v) {
+        if (Math.abs(v) < 0.05) return "0.0";
+        return v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1);
+      }
+
+      function syncSlidersToState() {
+        BANDS.forEach((_, idx) => {
+          const input = document.getElementById(`bandSlider-${idx}`);
+          const valEl = document.getElementById(`bandVal-${idx}`);
+          if (input) input.value = String(bandGains[idx]);
+          if (valEl) valEl.textContent = formatDb(bandGains[idx]);
+        });
+        const hpfToggle = document.getElementById("hpfToggle");
+        if (hpfToggle) hpfToggle.checked = hpfEnabled;
+      }
+
+      function selectPreset(name) {
+        const preset = PRESETS[name];
+        if (!preset) return;
+        bandGains = [...preset.gains];
+        hpfEnabled = preset.hpf;
+        activePreset = name;
+        syncSlidersToState();
+        renderEqCurve();
+      }
+
+      document.querySelectorAll(".preset-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const name = btn.getAttribute("data-preset");
+          if (name) selectPreset(name);
+        });
+      });
+
+      document.getElementById("hpfToggle")?.addEventListener("change", (e) => {
+        hpfEnabled = Boolean(e.target.checked);
+        activePreset = null;
+        renderEqCurve();
+      });
+
+      document.getElementById("resetEqBtn")?.addEventListener("click", () => {
+        selectPreset("flat");
+      });
+
+      /* ========================
+         4. Copy Code Buttons + Toast
+         ======================== */
+      let toastTimer = null;
+      function showCopyToast(message) {
+        const toast = document.getElementById("copyToast");
+        const text = document.getElementById("copyToastText");
+        if (!toast || !text) return;
+        text.textContent = message;
+        toast.classList.remove("hidden");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add("hidden");
+        }, 2000);
+      }
+
+      document.querySelectorAll(".copy-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const targetId = btn.getAttribute("data-copy-target");
+          const container = targetId ? document.getElementById(targetId) : null;
+          if (!container) return;
+
+          const lines = Array.from(container.querySelectorAll("pre code"))
+            .map((code) => code.textContent || "")
+            .filter((line) => !line.trim().startsWith("#"));
+          const textToCopy = lines.join("\n");
+
+          try {
+            await navigator.clipboard.writeText(textToCopy);
+            const copiedLabel = TRANSLATIONS[currentLang].btn_copied;
+            const origLabel = TRANSLATIONS[currentLang].btn_copy;
+            btn.textContent = copiedLabel;
+            showCopyToast(copiedLabel);
+            setTimeout(() => {
+              btn.textContent = TRANSLATIONS[currentLang].btn_copy || origLabel;
+            }, 1800);
+          } catch {
+            showCopyToast("Clipboard unavailable");
+          }
+        });
+      });
+
+      // Initialize UI
+      buildStaticGrid();
+      buildSliders();
+      syncSlidersToState();
+      applyLanguage(currentLang);
+      renderEqCurve();
+    })();
+  </script>
+</body>
+</html>
