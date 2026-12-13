@@ -1,5 +1,8 @@
 use aura_audio_core::{AudioError, SafetyGuard};
-use aura_dsp::{BAND_COUNT, EqParameters, FilterKind, SHELF_DEFAULT_Q};
+use aura_dsp::{
+    BAND_COUNT, EqParameters, FilterKind, SHELF_DEFAULT_Q, TONE_BASS_FREQ_HZ, TONE_TILT_FREQ_HZ,
+    TONE_TILT_Q, TONE_TREBLE_FREQ_HZ,
+};
 use chrono::Utc;
 
 pub const AURAEQ_APO_FILENAME: &str = "auraeq.txt";
@@ -73,6 +76,15 @@ pub fn generate_equalizer_apo_config(
         normalize_zero(sanitized.preamp_db)
     ));
 
+    if sanitized.enabled && sanitized.balance.abs() >= 0.005 {
+        let (l_gain, r_gain) = sanitized.balance_gains();
+        let l_db = normalize_zero(aura_dsp::linear_to_db(l_gain).max(-60.0));
+        let r_db = normalize_zero(aura_dsp::linear_to_db(r_gain).max(-60.0));
+        out.push_str(&format!(
+            "Channel: L\nPreamp: {l_db:.2} dB\nChannel: R\nPreamp: {r_db:.2} dB\nChannel: all\n"
+        ));
+    }
+
     for i in 0..BAND_COUNT {
         let filter_num = i + 1;
         let on_off = if sanitized.band_enabled[i] {
@@ -110,6 +122,38 @@ pub fn generate_equalizer_apo_config(
         out.push_str(&format!(
             "Filter {next_filter_num}: ON LPQ Fc {lpf_hz} Hz Q {SHELF_DEFAULT_Q:.3}\n"
         ));
+        next_filter_num += 1;
+    }
+
+    if sanitized.enabled && sanitized.has_active_tone() {
+        if sanitized.tone_bass_db.abs() >= 0.05 {
+            let freq_hz = TONE_BASS_FREQ_HZ.round() as u32;
+            let gain = normalize_zero(sanitized.tone_bass_db);
+            out.push_str(&format!(
+                "Filter {next_filter_num}: ON LS Fc {freq_hz} Hz Gain {gain:.2} dB Q {SHELF_DEFAULT_Q:.3}\n"
+            ));
+            next_filter_num += 1;
+        }
+        if sanitized.tone_treble_db.abs() >= 0.05 {
+            let freq_hz = TONE_TREBLE_FREQ_HZ.round() as u32;
+            let gain = normalize_zero(sanitized.tone_treble_db);
+            out.push_str(&format!(
+                "Filter {next_filter_num}: ON HS Fc {freq_hz} Hz Gain {gain:.2} dB Q {SHELF_DEFAULT_Q:.3}\n"
+            ));
+            next_filter_num += 1;
+        }
+        if sanitized.tone_tilt_db.abs() >= 0.05 {
+            let freq_hz = TONE_TILT_FREQ_HZ.round() as u32;
+            let low_gain = normalize_zero(-sanitized.tone_tilt_db);
+            let high_gain = normalize_zero(sanitized.tone_tilt_db);
+            out.push_str(&format!(
+                "Filter {next_filter_num}: ON LS Fc {freq_hz} Hz Gain {low_gain:.2} dB Q {TONE_TILT_Q:.3}\n"
+            ));
+            next_filter_num += 1;
+            out.push_str(&format!(
+                "Filter {next_filter_num}: ON HS Fc {freq_hz} Hz Gain {high_gain:.2} dB Q {TONE_TILT_Q:.3}\n"
+            ));
+        }
     }
 
     Ok(out)
@@ -419,5 +463,62 @@ mod tests {
         // Case-insensitive removal preserves non-AuraEQ lines
         let removed_manual = remove_include_directive(manual_lowercase);
         assert_eq!(removed_manual, "Preamp: -2 dB\n");
+    }
+
+    #[test]
+    fn generates_stereo_balance_channel_preamps_only_when_off_center() {
+        let mut params = EqParameters::flat();
+        let centered = generate_equalizer_apo_config(&params, None).expect("centered config");
+        assert!(!centered.contains("Channel: L"));
+        assert!(!centered.contains("Channel: R"));
+        assert!(!centered.contains("Channel: all"));
+
+        params.set_balance(-0.5);
+        let left_panned = generate_equalizer_apo_config(&params, None).expect("left-panned config");
+        assert!(left_panned.contains(
+            "Preamp: 0.00 dB\nChannel: L\nPreamp: 0.00 dB\nChannel: R\nPreamp: -6.02 dB\nChannel: all\n"
+        ));
+
+        params.set_balance(1.0);
+        let hard_right = generate_equalizer_apo_config(&params, None).expect("hard-right config");
+        assert!(hard_right.contains(
+            "Channel: L\nPreamp: -60.00 dB\nChannel: R\nPreamp: 0.00 dB\nChannel: all\n"
+        ));
+
+        // Bypassed config should remain flat passthrough without channel directives
+        params.enabled = false;
+        let bypassed = generate_equalizer_apo_config(&params, None).expect("bypassed config");
+        assert!(!bypassed.contains("Channel:"));
+    }
+
+    #[test]
+    fn generates_master_tone_apo_filters_only_when_active() {
+        let flat = EqParameters::flat();
+        let flat_cfg = generate_equalizer_apo_config(&flat, None).expect("flat config");
+        assert_eq!(
+            flat_cfg
+                .lines()
+                .filter(|l| l.starts_with("Filter "))
+                .count(),
+            BAND_COUNT
+        );
+
+        let mut toned = EqParameters::flat();
+        toned.set_hpf(true, 80.0);
+        toned.set_tone_bass(4.5);
+        toned.set_tone_treble(-2.0);
+        toned.set_tone_tilt(1.5);
+
+        let cfg = generate_equalizer_apo_config(&toned, None).expect("toned config");
+        assert!(cfg.contains("Filter 11: ON HPQ Fc 80 Hz Q 0.707\n"));
+        assert!(cfg.contains("Filter 12: ON LS Fc 105 Hz Gain 4.50 dB Q 0.707\n"));
+        assert!(cfg.contains("Filter 13: ON HS Fc 6000 Hz Gain -2.00 dB Q 0.707\n"));
+        assert!(cfg.contains("Filter 14: ON LS Fc 1000 Hz Gain -1.50 dB Q 0.500\n"));
+        assert!(cfg.contains("Filter 15: ON HS Fc 1000 Hz Gain 1.50 dB Q 0.500\n"));
+
+        // Bypassed config emits no tone filters
+        toned.enabled = false;
+        let bypassed = generate_equalizer_apo_config(&toned, None).expect("bypassed config");
+        assert!(!bypassed.contains("Filter "));
     }
 }

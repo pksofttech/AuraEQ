@@ -164,7 +164,7 @@ fn build_pw_cli_props_payloads(params: &EqParameters) -> Vec<String> {
     use std::fmt::Write as _;
 
     let preamp_linear = config::effective_preamp_linear(params);
-    let mut entries: Vec<(String, String)> = Vec::with_capacity(aura_dsp::BAND_COUNT * 3 + 5);
+    let mut entries: Vec<(String, String)> = Vec::with_capacity(aura_dsp::BAND_COUNT * 3 + 9);
     entries.push(("preamp:Gain 1".to_string(), format!("{preamp_linear:.6}")));
 
     if params.enabled && params.hpf_enabled {
@@ -199,6 +199,26 @@ fn build_pw_cli_props_payloads(params: &EqParameters) -> Vec<String> {
             entries.push((format!("eq_band_{band_num}:Freq"), format!("{freq:.1}")));
             entries.push((format!("eq_band_{band_num}:Q"), format!("{q:.4}")));
         }
+    }
+
+    if params.enabled && params.has_active_tone() {
+        let norm = |v: f32| if v == 0.0 { 0.0 } else { v };
+        entries.push((
+            "tone_bass:Gain".to_string(),
+            format!("{:.2}", norm(params.tone_bass_db)),
+        ));
+        entries.push((
+            "tone_treble:Gain".to_string(),
+            format!("{:.2}", norm(params.tone_treble_db)),
+        ));
+        entries.push((
+            "tone_tilt_low:Gain".to_string(),
+            format!("{:.2}", norm(-params.tone_tilt_db)),
+        ));
+        entries.push((
+            "tone_tilt_high:Gain".to_string(),
+            format!("{:.2}", norm(params.tone_tilt_db)),
+        ));
     }
 
     entries
@@ -442,6 +462,58 @@ fn set_pactl_sink_volume_percent(sink_name: &str, volume_percent: u16) -> bool {
     }
 }
 
+/// Formats left/right channel volume percentage strings for `pactl set-sink-volume <sink> <l%> <r%>`
+/// using AuraEQ's attenuation-only stereo balance pan law.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn format_pactl_balance_volumes(balance: f32, enabled: bool) -> (String, String) {
+    if !enabled {
+        return ("100%".to_string(), "100%".to_string());
+    }
+    let mut params = EqParameters::flat();
+    params.set_balance(balance);
+    let (l, r) = params.balance_gains();
+    let l_pct = (l * 100.0).round().clamp(0.0, 100.0) as u16;
+    let r_pct = (r * 100.0).round().clamp(0.0, 100.0) as u16;
+    (format!("{l_pct}%"), format!("{r_pct}%"))
+}
+
+/// Best-effort stereo balance application via `pactl set-sink-volume <sink> <l%> <r%>`.
+#[cfg(target_os = "linux")]
+fn apply_pactl_sink_balance(sink_name: &str, params: &EqParameters) {
+    let (left_vol, right_vol) = format_pactl_balance_volumes(params.balance, params.enabled);
+    match std::process::Command::new("pactl")
+        .args(["set-sink-volume", sink_name, &left_vol, &right_vol])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            tracing::debug!(
+                sink = sink_name,
+                left_vol,
+                right_vol,
+                "applied stereo balance via pactl"
+            );
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            tracing::warn!(
+                sink = sink_name,
+                left_vol,
+                right_vol,
+                "pactl set-sink-volume balance failed: {}",
+                stderr.trim()
+            );
+        }
+        Err(err) => {
+            tracing::debug!(
+                sink = sink_name,
+                left_vol,
+                right_vol,
+                "pactl unavailable for stereo balance update: {err}"
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn set_pactl_default_sink(sink_name: &str) -> bool {
     match std::process::Command::new("pactl")
@@ -634,10 +706,11 @@ impl PipeWireBackend {
         self.last_backup.as_ref()
     }
 
-    /// Scans `backup_dir` for persisted `manifest.json` files and loads the newest backup.
-    pub fn load_latest_backup(&self) -> Result<Option<ConfigBackup>, AudioError> {
+    /// Scans `backup_dir` for persisted `manifest.json` snapshots and returns all valid backups
+    /// sorted newest-first.
+    pub fn list_persisted_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
         if !self.backup_dir.exists() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
 
         let entries = fs::read_dir(&self.backup_dir).map_err(|err| {
@@ -647,8 +720,7 @@ impl PipeWireBackend {
             )
         })?;
 
-        let mut latest: Option<ConfigBackup> = None;
-
+        let mut backups = Vec::new();
         for entry_res in entries {
             let entry = entry_res.map_err(|err| {
                 map_io_error(
@@ -665,32 +737,39 @@ impl PipeWireBackend {
                 continue;
             }
 
-            let raw = fs::read_to_string(&manifest_path).map_err(|err| {
-                AudioError::BackupError(format!(
-                    "failed to read backup manifest {}: {err}",
-                    manifest_path.display()
-                ))
-            })?;
-            let backup: ConfigBackup = serde_json::from_str(&raw).map_err(|err| {
-                AudioError::BackupError(format!(
-                    "failed to parse backup manifest {}: {err}",
-                    manifest_path.display()
-                ))
-            })?;
-
-            let should_replace = match &latest {
-                None => true,
-                Some(current) => {
-                    (backup.created_at.as_str(), backup.id.as_str())
-                        > (current.created_at.as_str(), current.id.as_str())
+            match fs::read_to_string(&manifest_path) {
+                Ok(raw) => match serde_json::from_str::<ConfigBackup>(&raw) {
+                    Ok(backup) => backups.push(backup),
+                    Err(err) => {
+                        tracing::warn!(
+                            path = %manifest_path.display(),
+                            error = %err,
+                            "skipping unreadable PipeWire backup manifest"
+                        );
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!(
+                        path = %manifest_path.display(),
+                        error = %err,
+                        "failed to read PipeWire backup manifest"
+                    );
                 }
-            };
-            if should_replace {
-                latest = Some(backup);
             }
         }
 
-        Ok(latest)
+        backups.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+
+        Ok(backups)
+    }
+
+    /// Scans `backup_dir` for persisted `manifest.json` files and loads the newest backup.
+    pub fn load_latest_backup(&self) -> Result<Option<ConfigBackup>, AudioError> {
+        Ok(self.list_persisted_backups()?.into_iter().next())
     }
 
     /// Explicitly restarts the user PipeWire service (`systemctl --user restart pipewire pipewire-pulse`)
@@ -1314,6 +1393,10 @@ impl AudioBackend for PipeWireBackend {
                 target_changed,
                 backup.original_default_sink.as_deref(),
             )?;
+            #[cfg(target_os = "linux")]
+            if sanitized.enabled && sanitized.balance.abs() >= 0.005 {
+                apply_pactl_sink_balance(AURA_SINK_NODE_NAME, &sanitized);
+            }
         }
 
         Ok(backup)
@@ -1380,6 +1463,7 @@ impl AudioBackend for PipeWireBackend {
         }
 
         let mut params = self.last_params.clone().unwrap_or_else(EqParameters::flat);
+        let prev_balance = params.balance;
         params.enabled = !bypassed;
 
         let target = self.active_device_id.as_deref();
@@ -1441,13 +1525,25 @@ impl AudioBackend for PipeWireBackend {
                     format!("Active config written to {}", target_path.display())
                 };
             }
+
+            #[cfg(target_os = "linux")]
+            if params.balance.abs() >= 0.005 || prev_balance.abs() >= 0.005 {
+                apply_pactl_sink_balance(AURA_SINK_NODE_NAME, &params);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = prev_balance;
         }
 
         Ok(())
     }
 
+    fn list_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
+        self.list_persisted_backups()
+    }
+
     fn update_live_params(&mut self, params: &EqParameters) -> Result<bool, AudioError> {
         let sanitized = SafetyGuard::validate_params(params)?;
+        let prev_balance_state = self.last_params.as_ref().map(|p| (p.balance, p.enabled));
         self.last_params = Some(sanitized.clone());
         self.bypassed = !sanitized.enabled;
 
@@ -1459,7 +1555,7 @@ impl AudioBackend for PipeWireBackend {
         let topology_changed =
             self.live_runner.lock().ok().and_then(|s| s.active_topology) != Some(next_topology);
 
-        if topology_changed && self.can_activate_for_topology_change() {
+        let updated = if topology_changed && self.can_activate_for_topology_change() {
             let target_owned = self.active_device_id.clone();
             let rendered_conf =
                 generate_pipewire_filter_chain_conf(&sanitized, target_owned.as_deref())?;
@@ -1482,10 +1578,26 @@ impl AudioBackend for PipeWireBackend {
                 false,
                 original_sink.as_deref(),
             )?;
-            return Ok(true);
-        }
+            true
+        } else {
+            self.try_live_update_pipewire(&sanitized)
+        };
 
-        Ok(self.try_live_update_pipewire(&sanitized))
+        #[cfg(target_os = "linux")]
+        {
+            let balance_changed = prev_balance_state.is_none_or(|(b, e)| {
+                (b - sanitized.balance).abs() >= 0.005 || e != sanitized.enabled
+            });
+            let involves_nonzero_balance = sanitized.balance.abs() >= 0.005
+                || prev_balance_state.is_some_and(|(b, _)| b.abs() >= 0.005);
+            if balance_changed && involves_nonzero_balance {
+                apply_pactl_sink_balance(AURA_SINK_NODE_NAME, &sanitized);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = prev_balance_state;
+
+        Ok(updated)
     }
 }
 
@@ -1769,6 +1881,35 @@ mod tests {
     }
 
     #[test]
+    fn build_pw_cli_props_payloads_includes_master_tone_only_when_active() {
+        let flat = EqParameters::flat();
+        let flat_joined = build_pw_cli_props_payloads(&flat).join(" ");
+        assert!(!flat_joined.contains("tone_bass:Gain"));
+        assert!(!flat_joined.contains("tone_treble:Gain"));
+        assert!(!flat_joined.contains("tone_tilt_low:Gain"));
+        assert!(!flat_joined.contains("tone_tilt_high:Gain"));
+
+        let mut toned = EqParameters::flat();
+        toned.set_tone_bass(3.5);
+        toned.set_tone_treble(-1.5);
+        toned.set_tone_tilt(2.0);
+        let payloads = build_pw_cli_props_payloads(&toned);
+        for chunk in &payloads {
+            assert!(chunk.matches('"').count() / 2 <= MAX_PW_CLI_PARAMS_PER_CHUNK);
+            assert!(chunk.len() < 450);
+        }
+        let joined = payloads.join(" ");
+        assert!(joined.contains("\"tone_bass:Gain\" 3.50"));
+        assert!(joined.contains("\"tone_treble:Gain\" -1.50"));
+        assert!(joined.contains("\"tone_tilt_low:Gain\" -2.00"));
+        assert!(joined.contains("\"tone_tilt_high:Gain\" 2.00"));
+
+        toned.enabled = false;
+        let bypassed_joined = build_pw_cli_props_payloads(&toned).join(" ");
+        assert!(!bypassed_joined.contains("tone_bass:Gain"));
+    }
+
+    #[test]
     fn pw_cli_stdout_applied_props_detects_empty_overflow_pod() {
         let overflow_output = "Object: size 8, type Spa:Pod:Object:Param:Props (262146), id Spa:Enum:ParamId:Props (2)\n";
         assert!(!pw_cli_stdout_applied_props(overflow_output));
@@ -1888,5 +2029,59 @@ Volume: front-left: 39321 /  60% / -13.31 dB,   front-right: 26214 /  40% / -23.
             serde_json::from_str(legacy_json).expect("legacy manifest should deserialize");
         assert!(legacy.original_default_sink.is_none());
         assert!(legacy.original_sink_volume_percent.is_none());
+    }
+
+    #[test]
+    fn list_persisted_backups_returns_newest_first_and_skips_corrupt_manifests() {
+        let tmp = TempDir::new().expect("tempdir");
+        let config_dir = tmp.path().join("pipewire.conf.d");
+        let backup_dir = tmp.path().join("backups");
+
+        let mut backend = PipeWireBackend::with_paths(config_dir, backup_dir.clone(), true);
+        assert!(backend.list_backups().expect("empty dir").is_empty());
+
+        let b1 = backend.backup_system_config().expect("backup 1");
+        let b2 = backend.backup_system_config().expect("backup 2");
+        let b3 = backend.backup_system_config().expect("backup 3");
+
+        // Add a corrupt manifest folder to verify resilient skipping
+        let corrupt_dir = backup_dir.join("corrupt-snapshot");
+        fs::create_dir_all(&corrupt_dir).unwrap();
+        fs::write(corrupt_dir.join(BACKUP_MANIFEST_FILENAME), "{ not json").unwrap();
+
+        let listed = backend.list_backups().expect("list_backups");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].id, b3.id);
+        assert_eq!(listed[1].id, b2.id);
+        assert_eq!(listed[2].id, b1.id);
+        assert_eq!(backend.load_latest_backup().unwrap(), Some(b3));
+    }
+
+    #[test]
+    fn format_pactl_balance_volumes_uses_attenuation_only_pan_law() {
+        assert_eq!(
+            format_pactl_balance_volumes(0.0, true),
+            ("100%".to_string(), "100%".to_string())
+        );
+        assert_eq!(
+            format_pactl_balance_volumes(-0.5, true),
+            ("100%".to_string(), "50%".to_string())
+        );
+        assert_eq!(
+            format_pactl_balance_volumes(0.25, true),
+            ("75%".to_string(), "100%".to_string())
+        );
+        assert_eq!(
+            format_pactl_balance_volumes(1.0, true),
+            ("0%".to_string(), "100%".to_string())
+        );
+        assert_eq!(
+            format_pactl_balance_volumes(-0.8, false),
+            ("100%".to_string(), "100%".to_string())
+        );
+        assert_eq!(
+            format_pactl_balance_volumes(f32::NAN, true),
+            ("100%".to_string(), "100%".to_string())
+        );
     }
 }

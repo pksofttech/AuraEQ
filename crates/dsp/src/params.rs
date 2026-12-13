@@ -16,6 +16,8 @@ pub const MIN_GAIN_DB: f32 = -15.0;
 pub const MAX_GAIN_DB: f32 = 15.0;
 pub const MIN_PREAMP_DB: f32 = -15.0;
 pub const MAX_PREAMP_DB: f32 = 15.0;
+pub const MIN_BALANCE: f32 = -1.0;
+pub const MAX_BALANCE: f32 = 1.0;
 pub const DEFAULT_Q: f32 = std::f32::consts::SQRT_2;
 pub const SHELF_DEFAULT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
 pub const MIN_Q: f32 = 0.1;
@@ -28,6 +30,14 @@ pub const DEFAULT_HPF_FREQ_HZ: f32 = 80.0;
 pub const LPF_MIN_HZ: f32 = 4_000.0;
 pub const LPF_MAX_HZ: f32 = 20_000.0;
 pub const DEFAULT_LPF_FREQ_HZ: f32 = 18_000.0;
+pub const MIN_TONE_DB: f32 = -12.0;
+pub const MAX_TONE_DB: f32 = 12.0;
+pub const MIN_TILT_DB: f32 = -6.0;
+pub const MAX_TILT_DB: f32 = 6.0;
+pub const TONE_BASS_FREQ_HZ: f32 = 105.0;
+pub const TONE_TREBLE_FREQ_HZ: f32 = 6_000.0;
+pub const TONE_TILT_FREQ_HZ: f32 = 1_000.0;
+pub const TONE_TILT_Q: f32 = 0.5;
 
 pub const DEFAULT_BAND_FILTER_KINDS: [FilterKind; BAND_COUNT] = [
     FilterKind::LowShelf,
@@ -109,6 +119,22 @@ pub fn format_freq_label(freq_hz: f32) -> String {
     }
 }
 
+/// Maps a frequency in Hz (`20..=20_000`) to its nearest equal-temperament musical note (A4 = 440 Hz),
+/// e.g. `440.0` -> `"A4"`, `261.63` -> `"C4"`. Returns an empty string for non-finite or out-of-range values.
+#[must_use]
+pub fn format_musical_note(freq_hz: f32) -> String {
+    const NOTE_NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    if !freq_hz.is_finite() || !(MIN_FREQ_HZ..=MAX_FREQ_HZ).contains(&freq_hz) {
+        return String::new();
+    }
+    let midi = (69.0 + 12.0 * (freq_hz / 440.0).log2()).round() as i32;
+    let note_idx = midi.rem_euclid(12) as usize;
+    let octave = midi.div_euclid(12) - 1;
+    format!("{}{octave}", NOTE_NAMES[note_idx])
+}
+
 #[inline]
 fn sanitize_range(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() {
@@ -137,6 +163,14 @@ pub struct EqParameters {
     pub lpf_enabled: bool,
     #[serde(default = "default_lpf_freq_hz")]
     pub lpf_freq_hz: f32,
+    #[serde(default)]
+    pub balance: f32,
+    #[serde(default)]
+    pub tone_bass_db: f32,
+    #[serde(default)]
+    pub tone_treble_db: f32,
+    #[serde(default)]
+    pub tone_tilt_db: f32,
     pub enabled: bool,
     pub limiter_enabled: bool,
 }
@@ -161,6 +195,10 @@ impl EqParameters {
             hpf_freq_hz: DEFAULT_HPF_FREQ_HZ,
             lpf_enabled: false,
             lpf_freq_hz: DEFAULT_LPF_FREQ_HZ,
+            balance: 0.0,
+            tone_bass_db: 0.0,
+            tone_treble_db: 0.0,
+            tone_tilt_db: 0.0,
             enabled: true,
             limiter_enabled: true,
         }
@@ -204,6 +242,10 @@ impl EqParameters {
                 LPF_MAX_HZ,
                 DEFAULT_LPF_FREQ_HZ,
             ),
+            balance: sanitize_range(self.balance, MIN_BALANCE, MAX_BALANCE, 0.0),
+            tone_bass_db: sanitize_range(self.tone_bass_db, MIN_TONE_DB, MAX_TONE_DB, 0.0),
+            tone_treble_db: sanitize_range(self.tone_treble_db, MIN_TONE_DB, MAX_TONE_DB, 0.0),
+            tone_tilt_db: sanitize_range(self.tone_tilt_db, MIN_TILT_DB, MAX_TILT_DB, 0.0),
             enabled: self.enabled,
             limiter_enabled: self.limiter_enabled,
         }
@@ -220,6 +262,10 @@ impl EqParameters {
         self.hpf_freq_hz = DEFAULT_HPF_FREQ_HZ;
         self.lpf_enabled = false;
         self.lpf_freq_hz = DEFAULT_LPF_FREQ_HZ;
+        self.balance = 0.0;
+        self.tone_bass_db = 0.0;
+        self.tone_treble_db = 0.0;
+        self.tone_tilt_db = 0.0;
     }
 
     pub fn set_band_gain(&mut self, idx: usize, gain_db: f32) {
@@ -284,6 +330,48 @@ impl EqParameters {
         self.preamp_db = sanitize_range(preamp_db, MIN_PREAMP_DB, MAX_PREAMP_DB, 0.0);
     }
 
+    pub fn set_balance(&mut self, balance: f32) {
+        self.balance = sanitize_range(balance, MIN_BALANCE, MAX_BALANCE, 0.0);
+    }
+
+    pub fn set_tone_bass(&mut self, db: f32) {
+        self.tone_bass_db = sanitize_range(db, MIN_TONE_DB, MAX_TONE_DB, 0.0);
+    }
+
+    pub fn set_tone_treble(&mut self, db: f32) {
+        self.tone_treble_db = sanitize_range(db, MIN_TONE_DB, MAX_TONE_DB, 0.0);
+    }
+
+    pub fn set_tone_tilt(&mut self, db: f32) {
+        self.tone_tilt_db = sanitize_range(db, MIN_TILT_DB, MAX_TILT_DB, 0.0);
+    }
+
+    pub fn reset_tone(&mut self) {
+        self.tone_bass_db = 0.0;
+        self.tone_treble_db = 0.0;
+        self.tone_tilt_db = 0.0;
+    }
+
+    #[must_use]
+    pub fn has_active_tone(&self) -> bool {
+        self.tone_bass_db.abs() >= 0.05
+            || self.tone_treble_db.abs() >= 0.05
+            || self.tone_tilt_db.abs() >= 0.05
+    }
+
+    /// Computes attenuation-only linear stereo gains `(left_gain, right_gain)` in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn balance_gains(&self) -> (f32, f32) {
+        let b = sanitize_range(self.balance, MIN_BALANCE, MAX_BALANCE, 0.0);
+        if b < 0.0 {
+            (1.0, (1.0 + b).clamp(0.0, 1.0))
+        } else if b > 0.0 {
+            ((1.0 - b).clamp(0.0, 1.0), 1.0)
+        } else {
+            (1.0, 1.0)
+        }
+    }
+
     #[must_use]
     pub fn max_positive_gain_db(&self) -> f32 {
         let mut max_gain = 0.0_f32;
@@ -296,7 +384,25 @@ impl EqParameters {
                 max_gain = g;
             }
         }
-        max_gain.min(MAX_GAIN_DB)
+        let tone_bass = if self.tone_bass_db.is_finite() {
+            self.tone_bass_db
+        } else {
+            0.0
+        };
+        let tone_treble = if self.tone_treble_db.is_finite() {
+            self.tone_treble_db
+        } else {
+            0.0
+        };
+        let tone_tilt = if self.tone_tilt_db.is_finite() {
+            self.tone_tilt_db
+        } else {
+            0.0
+        };
+        let tone_low_boost = tone_bass.max(0.0) + (-tone_tilt).max(0.0);
+        let tone_high_boost = tone_treble.max(0.0) + tone_tilt.max(0.0);
+        let tone_boost = tone_low_boost.max(tone_high_boost);
+        (max_gain + tone_boost).min(MAX_GAIN_DB)
     }
 
     #[must_use]

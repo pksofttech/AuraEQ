@@ -60,6 +60,11 @@ pub trait AudioBackend: Send + Sync {
 
     fn bypass(&mut self, bypassed: bool) -> Result<(), AudioError>;
 
+    /// Lists persisted system audio configuration backups sorted newest-first.
+    fn list_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
+        Ok(Vec::new())
+    }
+
     /// Pushes real-time parameter updates (sliders, preamp, bypass) to an already-active
     /// audio processing pipeline without restarting or rewriting backups.
     /// Returns `Ok(true)` if updated live, `Ok(false)` if live update is not active/supported.

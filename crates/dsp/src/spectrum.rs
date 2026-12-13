@@ -23,6 +23,8 @@ pub struct SpectrumAnalyzer {
     band_frequencies: Vec<f32>,
     band_edges: Vec<(f32, f32)>,
     bands_db: Vec<f32>,
+    peak_hold_db: Vec<f32>,
+    peak_decay_db: f32,
     smoothing: f32,
 }
 
@@ -83,6 +85,8 @@ impl SpectrumAnalyzer {
             band_frequencies,
             band_edges,
             bands_db: vec![MIN_SPECTRUM_DB; bands],
+            peak_hold_db: vec![MIN_SPECTRUM_DB; bands],
+            peak_decay_db: 0.35,
             smoothing: 0.65,
         }
     }
@@ -90,6 +94,12 @@ impl SpectrumAnalyzer {
     pub fn set_smoothing(&mut self, smoothing: f32) {
         if smoothing.is_finite() {
             self.smoothing = smoothing.clamp(0.0, 0.95);
+        }
+    }
+
+    pub fn set_peak_decay(&mut self, decay_db: f32) {
+        if decay_db.is_finite() {
+            self.peak_decay_db = decay_db.clamp(0.0, 12.0);
         }
     }
 
@@ -108,10 +118,20 @@ impl SpectrumAnalyzer {
         &self.bands_db
     }
 
+    #[must_use]
+    pub fn peak_hold_db(&self) -> &[f32] {
+        &self.peak_hold_db
+    }
+
+    pub fn reset_peak_hold(&mut self) {
+        self.peak_hold_db.fill(MIN_SPECTRUM_DB);
+    }
+
     pub fn reset(&mut self) {
         self.ring.fill(0.0);
         self.write_pos = 0;
         self.bands_db.fill(MIN_SPECTRUM_DB);
+        self.peak_hold_db.fill(MIN_SPECTRUM_DB);
     }
 
     /// Pushes mono audio samples into the internal ring buffer with zero heap allocations.
@@ -178,8 +198,18 @@ impl SpectrumAnalyzer {
             };
 
             let prev = self.bands_db[band_idx];
-            self.bands_db[band_idx] =
+            let current =
                 (prev * alpha + db * (1.0 - alpha)).clamp(MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
+            self.bands_db[band_idx] = current;
+
+            let prev_peak = self.peak_hold_db[band_idx];
+            self.peak_hold_db[band_idx] = if current >= prev_peak {
+                current
+            } else {
+                (prev_peak - self.peak_decay_db)
+                    .max(current)
+                    .clamp(MIN_SPECTRUM_DB, MAX_SPECTRUM_DB)
+            };
         }
 
         &self.bands_db

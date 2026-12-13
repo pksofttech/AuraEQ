@@ -11,9 +11,12 @@ use aura_backend_linux::{AURAEQ_CONF_FILENAME, PipeWireBackend};
 use aura_backend_windows::{
     APO_MAIN_CONFIG, AURAEQ_APO_FILENAME, EqualizerApoBackend, INCLUDE_DIRECTIVE,
 };
-use aura_dsp::{BAND_COUNT, DEFAULT_FFT_SIZE, EqParameters, GraphicEqualizer, SpectrumAnalyzer};
+use aura_dsp::{
+    BAND_COUNT, DEFAULT_FFT_SIZE, EqParameters, GraphicEqualizer, MIN_SPECTRUM_DB,
+    SpectrumAnalyzer, TestSignalKind,
+};
 use aura_presets::PresetManager;
-use aura_settings::{AppSettings, Language, SettingsStore, SpectrumSource};
+use aura_settings::{AppSettings, GraphDbRange, Language, SettingsStore, SpectrumSource};
 use tempfile::TempDir;
 
 #[test]
@@ -213,4 +216,214 @@ fn both_os_backends_reject_auraeq_virtual_sink_feedback_loop() {
         .apply_eq(&EqParameters::flat(), Some("AuraEQ Virtual Sink"))
         .expect_err("EqualizerApoBackend must reject targeting AuraEQ virtual sink");
     assert!(matches!(windows_err, AudioError::FeedbackLoopDetected(_)));
+}
+
+#[test]
+fn end_to_end_v020_autoeq_device_profiles_balance_rms_and_persistent_backups() {
+    let tmp = TempDir::new().expect("tempdir");
+
+    // 1. AutoEQ .txt import -> EqParameters -> GraphicEqualizer response + balance + RMS + peak-hold
+    let mut presets = PresetManager::new(tmp.path().join("presets"));
+    let autoeq_profile = "\
+# Sennheiser HD 650 (oratory1990)
+Preamp: -5.5 dB
+Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71
+Filter 2: ON PK Fc 1000 Hz Gain -2.0 dB Q 1.41
+Filter 3: ON HSC Fc 10000 Hz Gain 2.5 dB Q 0.70
+";
+    let imported = presets
+        .import_auto_format("HD 650 Harman", autoeq_profile)
+        .expect("import AutoEQ .txt via auto format");
+    assert_eq!(imported.name, "HD 650 Harman");
+
+    let mut params = imported.to_eq_parameters(true, true);
+    params.set_balance(-0.5); // Left 1.0, Right 0.5 (-6.02 dB)
+
+    let sr = 48_000.0_f32;
+    let mut eq = GraphicEqualizer::with_params(sr, params.clone());
+    assert!(
+        eq.frequency_response_db(60.0) > eq.frequency_response_db(1000.0) + 5.0,
+        "AutoEQ low shelf boost should sit well above 1 kHz dip"
+    );
+
+    // Warm up IIR filter state before steady-state Peak vs RMS measurement
+    for n in 0..1024 {
+        let s = 0.5 * (TAU * 1000.0 * n as f32 / sr).sin();
+        let _ = eq.process_stereo_sample(s, s);
+    }
+    eq.reset_meters();
+
+    let frames = 4800;
+    let mut stereo = vec![0.0_f32; frames * 2];
+    for n in 0..frames {
+        let s = 0.5 * (TAU * 1000.0 * (n + 1024) as f32 / sr).sin();
+        stereo[n * 2] = s;
+        stereo[n * 2 + 1] = s;
+    }
+    eq.process_interleaved_stereo(&mut stereo);
+    let snap = eq.meter_snapshot();
+    assert!(
+        ((snap.peak_left_db - snap.rms_left_db) - 3.01).abs() < 0.25,
+        "sine wave crest factor should be ~3.01 dB, got {}",
+        snap.peak_left_db - snap.rms_left_db
+    );
+    assert!(
+        ((snap.rms_left_db - snap.rms_right_db) - 6.02).abs() < 0.25,
+        "balance -0.5 should attenuate right channel by ~6.02 dB, got {}",
+        snap.rms_left_db - snap.rms_right_db
+    );
+
+    let mono: Vec<f32> = stereo
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|f| 0.5 * (f[0] + f[1]))
+        .collect();
+    let mut analyzer = SpectrumAnalyzer::new();
+    analyzer.set_smoothing(0.0);
+    analyzer.set_peak_decay(2.0);
+    analyzer.push_samples(&mono);
+    let _ = analyzer.compute_bands(sr);
+    let peak_before = analyzer
+        .peak_hold_db()
+        .iter()
+        .copied()
+        .fold(MIN_SPECTRUM_DB, f32::max);
+    assert!(peak_before > -25.0);
+
+    analyzer.push_samples(&vec![0.0_f32; DEFAULT_FFT_SIZE]);
+    let _ = analyzer.compute_bands(sr);
+    let peak_after = analyzer
+        .peak_hold_db()
+        .iter()
+        .copied()
+        .fold(MIN_SPECTRUM_DB, f32::max);
+    assert!(
+        ((peak_before - peak_after) - 2.0).abs() < 0.05,
+        "spectrum peak-hold should decay by 2.0 dB on silent frame, before={peak_before}, after={peak_after}"
+    );
+
+    // 2. Per-device profile + v0.2.0 settings persistence roundtrip
+    let store = SettingsStore::new(tmp.path().join("settings.toml"));
+    let mut settings = AppSettings {
+        active_preset: imported.name.clone(),
+        eq: params.clone(),
+        graph_db_range: GraphDbRange::Precision6,
+        test_signal_kind: TestSignalKind::WhiteNoise,
+        spectrum_peak_hold: true,
+        auto_switch_device_profile: true,
+        ..AppSettings::default()
+    };
+    settings.bind_device_profile("alsa_output.usb-dac.analog-stereo", "HD 650 Harman");
+    store.save(&settings).expect("save v0.2 settings");
+    let reloaded_settings = store.load();
+    assert_eq!(reloaded_settings, settings);
+    assert_eq!(
+        reloaded_settings.profile_for_device("alsa_output.usb-dac.analog-stereo"),
+        Some("HD 650 Harman")
+    );
+
+    // 3. Persistent backup discovery & cross-restart restore on Linux PipeWireBackend
+    let pw_conf_dir = tmp.path().join("pw_conf");
+    let pw_backup_dir = tmp.path().join("pw_backups");
+    {
+        let mut pw = PipeWireBackend::with_paths(pw_conf_dir.clone(), pw_backup_dir.clone(), true);
+        let _b1 = pw
+            .apply_eq(&params, Some("alsa_output.usb-dac.analog-stereo"))
+            .expect("pw apply 1");
+        let _b2 = pw
+            .apply_eq(&params, Some("alsa_output.usb-dac.analog-stereo"))
+            .expect("pw apply 2");
+        assert!(pw_conf_dir.join(AURAEQ_CONF_FILENAME).is_file());
+    }
+    // Fresh instance simulates app restart
+    let mut pw_restarted = PipeWireBackend::with_paths(pw_conf_dir.clone(), pw_backup_dir, true);
+    let pw_backups = pw_restarted.list_backups().expect("list pw backups");
+    assert_eq!(pw_backups.len(), 2);
+    assert!(pw_backups[0].created_at >= pw_backups[1].created_at);
+    // Restore oldest backup (existed == false) -> cleanly removes drop-in conf
+    pw_restarted
+        .restore_system_config(&pw_backups[1])
+        .expect("pw restore across restart");
+    assert!(!pw_conf_dir.join(AURAEQ_CONF_FILENAME).exists());
+
+    // 4. Persistent backup discovery & cross-restart restore on Windows EqualizerApoBackend
+    let apo_dir = tmp.path().join("apo_conf");
+    let apo_backup_dir = tmp.path().join("apo_backups");
+    fs::create_dir_all(&apo_dir).expect("create apo dir");
+    let original_apo = "# Original user config\nPreamp: -1.0 dB\n";
+    fs::write(apo_dir.join(APO_MAIN_CONFIG), original_apo).expect("write original config.txt");
+    {
+        let mut apo = EqualizerApoBackend::with_paths(apo_dir.clone(), apo_backup_dir.clone());
+        let _b1 = apo
+            .apply_eq(&params, Some("Headphones (USB DAC)"))
+            .expect("apo apply 1");
+        let _b2 = apo
+            .apply_eq(&params, Some("Headphones (USB DAC)"))
+            .expect("apo apply 2");
+        let aura_txt = fs::read_to_string(apo_dir.join(AURAEQ_APO_FILENAME)).unwrap();
+        assert!(aura_txt.contains("Channel: L\nPreamp: 0.00 dB\nChannel: R\nPreamp: -6.02 dB"));
+    }
+    let mut apo_restarted = EqualizerApoBackend::with_paths(apo_dir.clone(), apo_backup_dir);
+    let apo_backups = apo_restarted.list_backups().expect("list apo backups");
+    assert_eq!(apo_backups.len(), 2);
+    assert!(apo_backups[0].created_at >= apo_backups[1].created_at);
+    apo_restarted
+        .restore_system_config(&apo_backups[1])
+        .expect("apo restore across restart");
+    assert_eq!(
+        fs::read_to_string(apo_dir.join(APO_MAIN_CONFIG)).unwrap(),
+        original_apo
+    );
+    assert!(!apo_dir.join(AURAEQ_APO_FILENAME).exists());
+}
+
+#[test]
+fn end_to_end_master_tone_layer_dsp_and_os_backends() {
+    let tmp = TempDir::new().expect("tempdir");
+
+    let mut params = EqParameters::flat();
+    params.set_band_gain(5, 2.0); // Keep a 1 kHz band boost to verify layering
+    params.set_tone_bass(5.0);
+    params.set_tone_treble(-2.5);
+    params.set_tone_tilt(2.0);
+
+    // 1. GraphicEqualizer evaluates Master Tone layered above the 10-band EQ
+    let eq = GraphicEqualizer::with_params(48_000.0, params.clone());
+    assert!(eq.tone_frequency_response_db(40.0) > 2.0);
+    assert!(eq.tone_frequency_response_db(1000.0).abs() < 0.25);
+    assert!(
+        (eq.frequency_response_db(1000.0) - (2.0 + eq.tone_frequency_response_db(1000.0))).abs()
+            < 0.1
+    );
+    let tone_curve = eq.sample_tone_curve(64, 20.0, 20_000.0);
+    assert_eq!(tone_curve.len(), 64);
+
+    // 2. PipeWireBackend generates tone_bass / tone_treble / tone_tilt_low / tone_tilt_high
+    let pw = PipeWireBackend::with_paths(
+        tmp.path().join("pw_conf"),
+        tmp.path().join("pw_backups"),
+        true,
+    );
+    let pw_conf = pw
+        .preview_config(&params, Some("alsa_output.usb-dac.analog-stereo"))
+        .expect("PipeWire preview with Master Tone");
+    assert!(pw_conf.contains("name  = tone_bass"));
+    assert!(pw_conf.contains("name  = tone_treble"));
+    assert!(pw_conf.contains("name  = tone_tilt_low"));
+    assert!(pw_conf.contains("name  = tone_tilt_high"));
+    assert!(pw_conf.contains("outputs = [ \"tone_tilt_high:Out\" ]"));
+
+    // 3. EqualizerApoBackend emits Master Tone shelf filters after the 10 EQ bands
+    let apo = EqualizerApoBackend::with_paths(
+        tmp.path().join("apo_conf"),
+        tmp.path().join("apo_backups"),
+    );
+    let apo_conf = apo
+        .preview_config(&params, Some("Headphones (USB DAC)"))
+        .expect("Equalizer APO preview with Master Tone");
+    assert!(apo_conf.contains("Filter 11: ON LS Fc 105 Hz Gain 5.00 dB Q 0.707"));
+    assert!(apo_conf.contains("Filter 12: ON HS Fc 6000 Hz Gain -2.50 dB Q 0.707"));
+    assert!(apo_conf.contains("Filter 13: ON LS Fc 1000 Hz Gain -2.00 dB Q 0.500"));
+    assert!(apo_conf.contains("Filter 14: ON HS Fc 1000 Hz Gain 2.00 dB Q 0.500"));
 }

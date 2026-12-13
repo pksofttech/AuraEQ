@@ -6,12 +6,12 @@
   <title>AuraEQ — Modern Digital Mixer &amp; System-Wide Equalizer in Pure Rust</title>
   <meta
     name="description"
-    content="AuraEQ is a fast, 100% safe Rust system-wide 10-band parametric &amp; graphic equalizer for Linux (PipeWire) and Windows (Equalizer APO) with backup-before-write safety and bilingual EN/TH UI."
+    content="AuraEQ v0.2.0 is a fast, 100% safe Rust system-wide 10-band parametric &amp; graphic equalizer with Master Tone, Per-Device Profiles, AutoEQ .txt import, 4-style 64-band FFT spectrum, and backup-before-write safety for Linux (PipeWire) and Windows (Equalizer APO)."
   />
-  <meta property="og:title" content="AuraEQ — Modern Digital Mixer &amp; System-Wide EQ in Safe Rust" />
+  <meta property="og:title" content="AuraEQ v0.2.0 — Modern Digital Mixer &amp; System-Wide EQ in Safe Rust" />
   <meta
     property="og:description"
-    content="64-bit RBJ Biquad DSP, live PipeWire &amp; Equalizer APO integration, 10-band parametric mixer, 64-band FFT spectrum, and zero unsafe Rust."
+    content="64-bit RBJ Biquad DSP, Master Tone, Per-Device Profiles, AutoEQ .txt import, 4-style 64-band FFT spectrum, live PipeWire &amp; Equalizer APO integration, and zero unsafe Rust."
   />
   <meta property="og:type" content="website" />
   <meta name="theme-color" content="#101218" />
@@ -81,7 +81,7 @@
           <img src="./auraeq.svg" alt="AuraEQ Logo" class="w-8 h-8 rounded-lg shadow-sm" />
           <span>AuraEQ</span>
         </a>
-        <span class="badge badge-soft badge-primary badge-sm font-mono">v0.1.1</span>
+        <span class="badge badge-soft badge-primary badge-sm font-mono">v0.2.0</span>
       </div>
 
       <div class="navbar-center hidden lg:flex">
@@ -162,7 +162,7 @@
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" x2="12" y1="15" y2="3"></line>
               </svg>
-              <span data-i18n="hero_cta_download">ดาวน์โหลด v0.1.1</span>
+              <span data-i18n="hero_cta_download">ดาวน์โหลด v0.2.0</span>
             </a>
             <a href="#demo" class="btn btn-outline btn-lg gap-2">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -245,6 +245,16 @@
                   <g id="eqGridLayer"></g>
                   <path id="eqFillPath" fill="url(#curveFillGrad)" d="" />
                   <path
+                    id="eqTonePath"
+                    fill="none"
+                    stroke="var(--color-warning)"
+                    stroke-width="1.6"
+                    stroke-dasharray="5 4"
+                    stroke-opacity="0.85"
+                    stroke-linecap="round"
+                    d=""
+                  />
+                  <path
                     id="eqCurvePath"
                     fill="none"
                     stroke="url(#curveStrokeGrad)"
@@ -260,9 +270,84 @@
               <!-- 10 Compact Interactive Band Sliders -->
               <div id="eqSlidersGrid" class="grid grid-cols-5 sm:grid-cols-10 gap-1.5 pt-1"></div>
 
+              <!-- Compact Master Tone Bar (v0.2.0) -->
+              <div class="rounded-field border border-warning/30 bg-base-200/70 px-3 py-2.5 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="badge badge-soft badge-warning badge-xs font-semibold" data-i18n="demo_tone_badge">
+                      Master Tone
+                    </span>
+                    <span class="text-[11px] text-base-content/60" data-i18n="demo_tone_subtitle">
+                      105 Hz Bass • 6 kHz Treble • 1 kHz Tilt
+                    </span>
+                  </div>
+                  <button
+                    id="resetToneBtn"
+                    type="button"
+                    class="btn btn-ghost btn-xs text-warning"
+                    data-i18n="demo_tone_reset"
+                  >
+                    รีเซ็ตโทน
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label class="flex flex-col gap-1">
+                    <div class="flex items-center justify-between text-[11px]">
+                      <span class="font-medium text-base-content/80" data-i18n="tone_bass">Bass (105 Hz)</span>
+                      <span id="toneBassVal" class="font-mono font-semibold text-warning tabular-nums">0.0 dB</span>
+                    </div>
+                    <input
+                      id="toneBassSlider"
+                      type="range"
+                      min="-12"
+                      max="12"
+                      step="0.5"
+                      value="0"
+                      class="range range-xs range-warning w-full"
+                      aria-label="Master Tone Bass 105 Hz gain in dB"
+                    />
+                  </label>
+
+                  <label class="flex flex-col gap-1">
+                    <div class="flex items-center justify-between text-[11px]">
+                      <span class="font-medium text-base-content/80" data-i18n="tone_treble">Treble (6 kHz)</span>
+                      <span id="toneTrebleVal" class="font-mono font-semibold text-warning tabular-nums">0.0 dB</span>
+                    </div>
+                    <input
+                      id="toneTrebleSlider"
+                      type="range"
+                      min="-12"
+                      max="12"
+                      step="0.5"
+                      value="0"
+                      class="range range-xs range-warning w-full"
+                      aria-label="Master Tone Treble 6 kHz gain in dB"
+                    />
+                  </label>
+
+                  <label class="flex flex-col gap-1">
+                    <div class="flex items-center justify-between text-[11px]">
+                      <span class="font-medium text-base-content/80" data-i18n="tone_tilt">Tilt (1 kHz)</span>
+                      <span id="toneTiltVal" class="font-mono font-semibold text-warning tabular-nums">0.0 dB</span>
+                    </div>
+                    <input
+                      id="toneTiltSlider"
+                      type="range"
+                      min="-6"
+                      max="6"
+                      step="0.5"
+                      value="0"
+                      class="range range-xs range-warning w-full"
+                      aria-label="Master Tone Tilt 1 kHz slope in dB"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60 border-t border-base-300 pt-2.5">
                 <span data-i18n="demo_hint">
-                  Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)
+                  Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking (62–8k) • Band 10: HighShelf (12 kHz) • Dashed: Master Tone
                 </span>
                 <button id="resetEqBtn" type="button" class="btn btn-ghost btn-xs" data-i18n="demo_reset">
                   รีเซ็ต Flat
@@ -285,20 +370,20 @@
 
         <div class="stat">
           <div class="stat-title" data-i18n="stat_bands_title">Parametric Engine</div>
-          <div class="stat-value text-secondary font-mono">10</div>
-          <div class="stat-desc" data-i18n="stat_bands_desc">6 Filter Types + HPF/LPF</div>
+          <div class="stat-value text-secondary font-mono">10+5</div>
+          <div class="stat-desc" data-i18n="stat_bands_desc">6 Filter Types + HPF/LPF + Master Tone</div>
         </div>
 
         <div class="stat">
           <div class="stat-title" data-i18n="stat_presets_title">Built-in Presets</div>
-          <div class="stat-value text-accent font-mono">15</div>
-          <div class="stat-desc" data-i18n="stat_presets_desc">+ JSON / TOML Custom Profiles</div>
+          <div class="stat-value text-accent font-mono">15+</div>
+          <div class="stat-desc" data-i18n="stat_presets_desc">+ AutoEQ .txt / JSON / TOML</div>
         </div>
 
         <div class="stat">
-          <div class="stat-title" data-i18n="stat_dsp_title">Precision DSP</div>
-          <div class="stat-value font-mono">64-bit</div>
-          <div class="stat-desc" data-i18n="stat_dsp_desc">RBJ Biquad • Real-time Stereo L/R</div>
+          <div class="stat-title" data-i18n="stat_spectrum_title">Spectrum Styles</div>
+          <div class="stat-value text-warning font-mono">4</div>
+          <div class="stat-desc" data-i18n="stat_spectrum_desc">Smooth • RTA Bars • LED • Line</div>
         </div>
       </div>
     </section>
@@ -326,11 +411,11 @@
                   <path d="M12 12 16 8"></path>
                 </svg>
               </div>
-              <span class="badge badge-soft badge-primary badge-xs">Mixer &amp; Graphic</span>
+              <span class="badge badge-soft badge-primary badge-xs">Mixer &amp; Tone</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat1_title">โหมด Modern Digital Mixer และ Graphic EQ</h3>
+            <h3 class="card-title mt-2" data-i18n="feat1_title">โหมด Modern Digital Mixer, Master Tone และ Graphic EQ</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat1_desc">
-              รองรับฟิลเตอร์ครบ 6 ชนิด (LowShelf, Bell, HighShelf, HPF, LPF, Notch) พร้อมกราฟ 2D ลากปรับได้ ปุ่มหมุน Rotary Knobs และสลับเปรียบเทียบ A/B ทันที
+              ฟิลเตอร์ครบ 6 ชนิด พร้อม HPF/LPF แยกอิสระ และชั้น Master Tone (Bass 105 Hz / Treble 6 kHz / Tilt 1 kHz + ล็อกโทน), สลับเทียบ A/B, Undo/Redo (Ctrl+Z/Ctrl+Y) และคีย์ลัดระดับสตูดิโอ
             </p>
           </div>
         </article>
@@ -347,9 +432,9 @@
               </div>
               <span class="badge badge-soft badge-secondary badge-xs">Cross-Platform</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat2_title">ควบคุมเสียงทั้งระบบแบบ Native</h3>
+            <h3 class="card-title mt-2" data-i18n="feat2_title">ควบคุมเสียงทั้งระบบแบบ Native และโปรไฟล์แยกตามอุปกรณ์</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat2_desc">
-              เชื่อมต่อ PipeWire 1.0+ built-in filter-chain บน Linux ด้วย chunked pw-cli sync แบบไม่สะดุด และสร้างคอนฟิก Equalizer APO โดยตรงบน Windows 10/11
+              เชื่อมต่อ PipeWire 1.0+ filter-chain สด (pw-cli + บาลานซ์ซ้าย-ขวา) บน Linux และ Equalizer APO บน Windows 10/11 พร้อมระบบสลับโปรไฟล์ EQ อัตโนมัติแยกตามหูฟัง ลำโพง หรือ DAC
             </p>
           </div>
         </article>
@@ -366,9 +451,9 @@
               </div>
               <span class="badge badge-soft badge-success badge-xs">SafetyGuard</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat3_title">สถาปัตยกรรมเสียงที่ปลอดภัยมาก่อน</h3>
+            <h3 class="card-title mt-2" data-i18n="feat3_title">สถาปัตยกรรมเสียงปลอดภัยและตัวจัดการไฟล์สำรองถาวร</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat3_desc">
-              สำรองไฟล์ก่อนเขียนทุกครั้ง ป้องกัน Feedback Loop วนลูปเสียงเข้าตัวเอง ถ่ายโอนระดับเสียงไร้เสียงกระชาก และมี Soft-Knee Limiter กันเสียงแตก
+              สำรองไฟล์ก่อนเขียนทุกครั้ง พร้อมหน้าต่าง Backup Manager เรียกดูและกู้คืนสแนปชอตได้แม้ปิดเปิดแอปใหม่ ป้องกัน Feedback Loop และมี Soft-Knee Limiter กันเสียงแตก
             </p>
           </div>
         </article>
@@ -384,9 +469,9 @@
               </div>
               <span class="badge badge-soft badge-accent badge-xs">64-Band FFT</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat4_title">มาตรวัด Stereo L/R และสเปกตรัม FFT 64 แบนด์</h3>
+            <h3 class="card-title mt-2" data-i18n="feat4_title">กราฟสตูดิโอและสเปกตรัม FFT 64 แบนด์ 4 สไตล์</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat4_desc">
-              แสดงผลมิเตอร์ Peak-Hold ซ้าย-ขวาแบบเรียลไทม์ พร้อมกราฟสเปกตรัม 64 แบนด์ เลือกแหล่งสัญญาณได้ทั้ง Live Monitor จากเสียงจริงและ Test Signal
+              เลือกแสดงผลได้ 4 สไตล์ (Smooth Gradient, RTA Bars, LED Matrix, Minimal Line) ปรับความลาด RTA (0 / 3 / 4.5 dB/oct), Smoothing, Peak-Hold, แถบย่าน SUB–AIR, เคอร์เซอร์บอกโน้ตดนตรี และมิเตอร์สเตอริโอ Peak+RMS สองชั้น
             </p>
           </div>
         </article>
@@ -405,11 +490,11 @@
                   <path d="M14 18h6"></path>
                 </svg>
               </div>
-              <span class="badge badge-soft badge-info badge-xs">egui 0.38</span>
+              <span class="badge badge-soft badge-info badge-xs">AutoEQ &amp; i18n</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat5_title">อินเทอร์เฟซ 2 ภาษา EN / ไทย เต็มรูปแบบ</h3>
+            <h3 class="card-title mt-2" data-i18n="feat5_title">นำเข้า AutoEQ หูฟัง และอินเทอร์เฟซ 2 ภาษา EN / ไทย</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat5_desc">
-              พัฒนาด้วย egui 0.38 / eframe 0.38 ใช้แถบหัวหน้าต่างเนทีฟของระบบปฏิบัติการ โหลดฟอนต์ภาษาไทยอัตโนมัติคมชัด พร้อม 5 ธีมแอปในตัว (Dark Studio, Studio Light, Midnight, Analog Warm และ System ตามธีมระบบ)
+              นำเข้า-ส่งออกไฟล์ AutoEQ / Equalizer APO .txt, JSON และ TOML ในคลิกเดียว ค้นหาพรีเซ็ตแยกหมวดหมู่ได้ พร้อม 5 ธีมในตัวและอินเทอร์เฟซไทย/อังกฤษคมชัด (egui 0.38)
             </p>
           </div>
         </article>
@@ -425,9 +510,9 @@
               </div>
               <span class="badge badge-soft badge-warning badge-xs">Zero Electron</span>
             </div>
-            <h3 class="card-title mt-2" data-i18n="feat6_title">เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust</h3>
+            <h3 class="card-title mt-2" data-i18n="feat6_title">เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust (ไร้ Electron)</h3>
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="feat6_desc">
-              คอมไพล์เป็น Native Binary ตัวเดียว ไม่พึ่ง Electron หรือ Runtime หนักๆ พร้อมสถาปัตยกรรมแยก Crate ชัดเจนและสัญญาอนุญาต MIT License
+              คอมไพล์เป็น Native Binary ตัวเดียว ไร้ unsafe code สถาปัตยกรรมแยก Crate ชัดเจน ผ่านชุดทดสอบอัตโนมัติ 130 รายการ ภายใต้สัญญาอนุญาต MIT License
             </p>
           </div>
         </article>
@@ -439,7 +524,7 @@
       <div class="max-w-3xl mb-8 space-y-2">
         <span class="badge badge-soft badge-primary badge-sm uppercase tracking-wider" data-i18n="download_kicker">ดาวน์โหลดโดยตรง</span>
         <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="download_title">
-          ดาวน์โหลด AuraEQ v0.1.1 พร้อมใช้งานทันที
+          ดาวน์โหลด AuraEQ v0.2.0 พร้อมใช้งานทันที
         </h2>
         <p class="text-base-content/70" data-i18n="download_subtitle">
           เลือกไฟล์ไบนารีเนทีฟสำหรับระบบปฏิบัติการของคุณ ไม่ต้องติดตั้งเครื่องมือคอมไพล์ Rust เพิ่มเติม
@@ -462,7 +547,7 @@
                   Linux (x86_64 • PipeWire)
                 </h3>
               </div>
-              <span class="badge badge-soft badge-primary badge-sm font-mono">v0.1.1 • tar.gz</span>
+              <span class="badge badge-soft badge-primary badge-sm font-mono">v0.2.0 • tar.gz</span>
             </div>
 
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="dl_linux_desc">
@@ -471,7 +556,7 @@
 
             <div class="card-actions">
               <a
-                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.1/auraeq-v0.1.1-linux-x86_64.tar.gz"
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/auraeq-v0.2.0-linux-x86_64.tar.gz"
                 class="btn btn-primary w-full gap-2"
               >
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -498,8 +583,8 @@
                 </button>
               </div>
               <div class="mockup-code text-xs overflow-x-auto" id="code-dl-linux">
-                <pre data-prefix="$"><code>tar -xzf auraeq-v0.1.1-linux-x86_64.tar.gz</code></pre>
-                <pre data-prefix="$"><code>./auraeq-v0.1.1-linux-x86_64/auraeq</code></pre>
+                <pre data-prefix="$"><code>tar -xzf auraeq-v0.2.0-linux-x86_64.tar.gz</code></pre>
+                <pre data-prefix="$"><code>./auraeq-v0.2.0-linux-x86_64/auraeq</code></pre>
               </div>
             </div>
           </div>
@@ -522,7 +607,7 @@
                   Windows 10/11 (x86_64 • Equalizer APO)
                 </h3>
               </div>
-              <span class="badge badge-soft badge-secondary badge-sm font-mono">v0.1.1 • zip</span>
+              <span class="badge badge-soft badge-secondary badge-sm font-mono">v0.2.0 • zip</span>
             </div>
 
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="dl_win_desc">
@@ -531,7 +616,7 @@
 
             <div class="card-actions">
               <a
-                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.1/auraeq-v0.1.1-windows-x86_64.zip"
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/auraeq-v0.2.0-windows-x86_64.zip"
                 class="btn btn-secondary w-full gap-2"
               >
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -567,7 +652,7 @@
       <!-- Release Notes & Checksums Bar -->
       <div class="mt-6 flex flex-wrap items-center justify-center gap-3 sm:gap-5 rounded-box border border-base-300 bg-base-200/70 px-4 py-3 text-sm">
         <a
-          href="https://github.com/pksofttech/AuraEQ/releases/tag/v0.1.1"
+          href="https://github.com/pksofttech/AuraEQ/releases/tag/v0.2.0"
           target="_blank"
           rel="noopener noreferrer"
           class="link link-hover inline-flex items-center gap-1.5 font-medium text-base-content"
@@ -584,7 +669,7 @@
         <span class="hidden sm:inline text-base-content/30" aria-hidden="true">•</span>
 
         <a
-          href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.1/SHA256SUMS.txt"
+          href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/SHA256SUMS.txt"
           target="_blank"
           rel="noopener noreferrer"
           class="link link-hover inline-flex items-center gap-1.5 font-medium text-base-content"
@@ -819,7 +904,7 @@
           </div>
           <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
             <p data-i18n="faq2_a">
-              AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์สูงสุดของกราฟ EQ เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน
+              AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์รวมของทั้ง 10 แบนด์และ Master Tone เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน
             </p>
           </div>
         </div>
@@ -831,7 +916,7 @@
           </div>
           <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
             <p data-i18n="faq3_a">
-              Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์และมิเตอร์ L/R แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง
+              Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์ (เลือกได้ 4 สไตล์: Smooth, RTA Bars, LED Matrix, Minimal Line) และมิเตอร์สเตอริโอ Peak+RMS แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง
             </p>
           </div>
         </div>
@@ -839,11 +924,11 @@
         <div class="collapse collapse-arrow bg-base-200 border border-base-300">
           <input type="radio" name="auraeq-faq" />
           <div class="collapse-title font-semibold text-base-content" data-i18n="faq4_q">
-            4. ถ้า Fork โปรเจกต์นี้ไป อยากเปิดหน้าเว็บ GitHub Pages ของตัวเองต้องทำอย่างไร?
+            4. นำเข้าโปรไฟล์หูฟัง AutoEQ (.txt) และตั้งค่า Per-Device Profiles ใน v0.2.0 ได้อย่างไร?
           </div>
           <div class="collapse-content text-sm text-base-content/75 leading-relaxed">
             <p data-i18n="faq4_a">
-              เข้าไปที่ Settings &gt; Pages ใน GitHub Repository ของคุณ แล้วเปลี่ยน Source เป็น "GitHub Actions" จากนั้นแก้ไขคำว่า YOUR_USERNAME ในไฟล์ docs/index.html และ push ขึ้น branch main เวิร์กโฟลว์ .github/workflows/pages.yml จะ Deploy หน้านี้ให้อัตโนมัติทันที
+              เปิดแผง Presets แล้วคลิกปุ่มนำเข้า (Import) เพื่อเลือกไฟล์ Parametric EQ (.txt) จากฐานข้อมูล AutoEQ หรือ Equalizer APO ระบบจะแปลง Preamp, ความถี่, Gain และค่า Q เข้าสู่เอนจินทันที และเมื่อคุณผูกโปรไฟล์ไว้กับอุปกรณ์เสียงแต่ละชิ้น (Per-Device Profile) AuraEQ จะสลับค่า EQ ให้อัตโนมัติเมื่อคุณสลับระหว่างหูฟัง ลำโพง หรือ USB DAC
             </p>
           </div>
         </div>
@@ -909,11 +994,17 @@
           hero_title: "ปรับแต่งเสียงระดับสตูดิโอ ทั้งระบบปฏิบัติการด้วย Pure Rust",
           hero_subtitle:
             "AuraEQ คือ Modern Digital Mixer & System-Wide 10-Band Parametric EQ ที่เขียนด้วย Rust 100% ไร้ unsafe code ทำงานลื่นไหลทั้งบน Linux (PipeWire) และ Windows (Equalizer APO) พร้อมระบบป้องกันเสียงแตกและสำรองไฟล์อัตโนมัติ",
-          hero_cta_download: "ดาวน์โหลด v0.1.1",
+          hero_cta_download: "ดาวน์โหลด v0.2.0",
           hero_cta_demo: "ลองหมุน EQ สด",
           demo_title: "กราฟตอบสนองความถี่ RBJ Biquad 10 แบนด์ (สด)",
-          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
+          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking (62–8k) • Band 10: HighShelf (12 kHz) • เส้นประ: Master Tone",
           demo_reset: "รีเซ็ต Flat",
+          demo_tone_badge: "Master Tone",
+          demo_tone_subtitle: "Bass 105 Hz • Treble 6 kHz • Tilt 1 kHz",
+          demo_tone_reset: "รีเซ็ตโทน",
+          tone_bass: "Bass (105 Hz)",
+          tone_treble: "Treble (6 kHz)",
+          tone_tilt: "Tilt (1 kHz)",
           preset_flat: "Flat",
           preset_bass_boost: "Bass Boost",
           preset_super_bass: "Super Bass",
@@ -922,34 +1013,34 @@
           preset_laptop: "Laptop Speakers",
           stat_unsafe_title: "ความปลอดภัยหน่วยความจำ",
           stat_bands_title: "เอนจิน Parametric",
-          stat_bands_desc: "ฟิลเตอร์ 6 ชนิด + HPF/LPF",
+          stat_bands_desc: "ฟิลเตอร์ 6 ชนิด + HPF/LPF + Master Tone",
           stat_presets_title: "พรีเซ็ตในตัว",
-          stat_presets_desc: "+ โปรไฟล์ JSON / TOML",
-          stat_dsp_title: "DSP ความแม่นยำสูง",
-          stat_dsp_desc: "RBJ Biquad • สเตอริโอ L/R เรียลไทม์",
+          stat_presets_desc: "+ นำเข้า AutoEQ .txt / JSON / TOML",
+          stat_spectrum_title: "รูปแบบสเปกตรัม",
+          stat_spectrum_desc: "Smooth • RTA Bars • LED • Line",
           features_kicker: "ความสามารถหลัก",
           features_title: "ออกแบบเพื่อคุณภาพเสียงและความปลอดภัยระดับสตูดิโอ",
           features_subtitle: "รวมพลังการประมวลผล DSP ความแม่นยำสูง เข้ากับการควบคุมเสียงระดับระบบปฏิบัติการอย่างปลอดภัย",
-          feat1_title: "โหมด Modern Digital Mixer และ Graphic EQ",
+          feat1_title: "โหมด Modern Digital Mixer, Master Tone และ Graphic EQ",
           feat1_desc:
-            "รองรับฟิลเตอร์ครบ 6 ชนิด (LowShelf, Bell, HighShelf, HPF, LPF, Notch) พร้อมกราฟ 2D ลากปรับได้ ปุ่มหมุน Rotary Knobs และสลับเปรียบเทียบ A/B ทันที",
-          feat2_title: "ควบคุมเสียงทั้งระบบแบบ Native",
+            "ฟิลเตอร์ครบ 6 ชนิด พร้อม HPF/LPF แยกอิสระ และชั้น Master Tone (Bass 105 Hz / Treble 6 kHz / Tilt 1 kHz + ล็อกโทน), สลับเทียบ A/B, Undo/Redo (Ctrl+Z/Ctrl+Y) และคีย์ลัดระดับสตูดิโอ",
+          feat2_title: "ควบคุมเสียงทั้งระบบแบบ Native และโปรไฟล์แยกตามอุปกรณ์",
           feat2_desc:
-            "เชื่อมต่อ PipeWire 1.0+ built-in filter-chain บน Linux ด้วย chunked pw-cli sync แบบไม่สะดุด และสร้างคอนฟิก Equalizer APO โดยตรงบน Windows 10/11",
-          feat3_title: "สถาปัตยกรรมเสียงที่ปลอดภัยมาก่อน",
+            "เชื่อมต่อ PipeWire 1.0+ filter-chain สด (pw-cli + บาลานซ์ซ้าย-ขวา) บน Linux และ Equalizer APO บน Windows 10/11 พร้อมระบบสลับโปรไฟล์ EQ อัตโนมัติแยกตามหูฟัง ลำโพง หรือ DAC",
+          feat3_title: "สถาปัตยกรรมเสียงปลอดภัยและตัวจัดการไฟล์สำรองถาวร",
           feat3_desc:
-            "สำรองไฟล์ก่อนเขียนทุกครั้ง ป้องกัน Feedback Loop วนลูปเสียงเข้าตัวเอง ถ่ายโอนระดับเสียงไร้เสียงกระชาก และมี Soft-Knee Limiter กันเสียงแตก",
-          feat4_title: "มาตรวัด Stereo L/R และสเปกตรัม FFT 64 แบนด์",
+            "สำรองไฟล์ก่อนเขียนทุกครั้ง พร้อมหน้าต่าง Backup Manager เรียกดูและกู้คืนสแนปชอตได้แม้ปิดเปิดแอปใหม่ ป้องกัน Feedback Loop และมี Soft-Knee Limiter กันเสียงแตก",
+          feat4_title: "กราฟสตูดิโอและสเปกตรัม FFT 64 แบนด์ 4 สไตล์",
           feat4_desc:
-            "แสดงผลมิเตอร์ Peak-Hold ซ้าย-ขวาแบบเรียลไทม์ พร้อมกราฟสเปกตรัม 64 แบนด์ เลือกแหล่งสัญญาณได้ทั้ง Live Monitor จากเสียงจริงและ Test Signal",
-          feat5_title: "อินเทอร์เฟซ 2 ภาษา EN / ไทย เต็มรูปแบบ",
+            "เลือกแสดงผลได้ 4 สไตล์ (Smooth Gradient, RTA Bars, LED Matrix, Minimal Line) ปรับความลาด RTA (0 / 3 / 4.5 dB/oct), Smoothing, Peak-Hold, แถบย่าน SUB–AIR, เคอร์เซอร์บอกโน้ตดนตรี และมิเตอร์สเตอริโอ Peak+RMS สองชั้น",
+          feat5_title: "นำเข้า AutoEQ หูฟัง และอินเทอร์เฟซ 2 ภาษา EN / ไทย",
           feat5_desc:
-            "พัฒนาด้วย egui 0.38 / eframe 0.38 ใช้แถบหัวหน้าต่างเนทีฟของระบบปฏิบัติการ โหลดฟอนต์ภาษาไทยอัตโนมัติคมชัด พร้อม 5 ธีมแอปในตัว (Dark Studio, Studio Light, Midnight, Analog Warm และ System ตามธีมระบบ)",
-          feat6_title: "เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust",
+            "นำเข้า-ส่งออกไฟล์ AutoEQ / Equalizer APO .txt, JSON และ TOML ในคลิกเดียว ค้นหาพรีเซ็ตแยกหมวดหมู่ได้ พร้อม 5 ธีมในตัวและอินเทอร์เฟซไทย/อังกฤษคมชัด (egui 0.38)",
+          feat6_title: "เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust (ไร้ Electron)",
           feat6_desc:
-            "คอมไพล์เป็น Native Binary ตัวเดียว ไม่พึ่ง Electron หรือ Runtime หนักๆ พร้อมสถาปัตยกรรมแยก Crate ชัดเจนและสัญญาอนุญาต MIT License",
+            "คอมไพล์เป็น Native Binary ตัวเดียว ไร้ unsafe code สถาปัตยกรรมแยก Crate ชัดเจน ผ่านชุดทดสอบอัตโนมัติ 130 รายการ ภายใต้สัญญาอนุญาต MIT License",
           download_kicker: "ดาวน์โหลดโดยตรง",
-          download_title: "ดาวน์โหลด AuraEQ v0.1.1 พร้อมใช้งานทันที",
+          download_title: "ดาวน์โหลด AuraEQ v0.2.0 พร้อมใช้งานทันที",
           download_subtitle: "เลือกไฟล์ไบนารีเนทีฟสำหรับระบบปฏิบัติการของคุณ ไม่ต้องติดตั้งเครื่องมือคอมไพล์ Rust เพิ่มเติม",
           dl_linux_title: "Linux (x86_64 • PipeWire)",
           dl_linux_desc: "รองรับ Zorin OS / Ubuntu / Debian / Fedora / Arch — รวมไบนารี auraeq, ไฟล์ .desktop, ไอคอน และคู่มือ PipeWire",
@@ -997,13 +1088,13 @@
             "ทำงานต่อได้ทันที! บน Linux หากคุณกด Apply ระบบจะสร้างไฟล์คอนฟิก PipeWire filter-chain ให้โหนดเสียงทำงานอยู่ในพื้นหลังของ PipeWire ส่วนบน Windows Equalizer APO จะประมวลผลในเลเยอร์ Audio Processing Object ของระบบแม้ปิดหน้าต่าง AuraEQ แล้ว",
           faq2_q: "2. ทำไม AuraEQ ถึงช่วยป้องกันเสียงแตก (Clipping) และเสียงกระชาก (Volume Spikes)?",
           faq2_a:
-            "AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์สูงสุดของกราฟ EQ เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน",
+            "AuraEQ คำนวณค่า Auto-Headroom (Preamp) ชดเชยอัตโนมัติตามยอดบูสต์รวมของทั้ง 10 แบนด์และ Master Tone เสริมด้วย Soft-Knee Limiter ใน DSP Pipeline และเมื่อเปลี่ยนอุปกรณ์หรือสลับกลับค่าเดิมบน PipeWire ระบบจะถ่ายโอนระดับเสียงอย่างปลอดภัยเพื่อไม่ให้เกิดเสียงดังฉับพลัน",
           faq3_q: "3. Live Monitor ต่างจาก Synthetic Test Signal อย่างไร?",
           faq3_a:
-            "Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์และมิเตอร์ L/R แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง",
-          faq4_q: "4. ถ้า Fork โปรเจกต์นี้ไป อยากเปิดหน้าเว็บ GitHub Pages ของตัวเองต้องทำอย่างไร?",
+            "Live Monitor ดึงเสียงจริงที่กำลังเล่นอยู่บนระบบมาวิเคราะห์ลงกราฟสเปกตรัม FFT 64 แบนด์ (เลือกได้ 4 สไตล์: Smooth, RTA Bars, LED Matrix, Minimal Line) และมิเตอร์สเตอริโอ Peak+RMS แบบเรียลไทม์ ส่วน Test Signal สร้างสัญญาณทดสอบสังเคราะห์ภายใน (Pure DSP) เพื่อดูผลกระทบของแต่ละย่านความถี่ได้ทันทีโดยไม่ต้องเปิดเพลง",
+          faq4_q: "4. นำเข้าโปรไฟล์หูฟัง AutoEQ (.txt) และตั้งค่า Per-Device Profiles ใน v0.2.0 ได้อย่างไร?",
           faq4_a:
-            "เข้าไปที่ Settings > Pages ใน GitHub Repository ของคุณ แล้วเปลี่ยน Source เป็น \"GitHub Actions\" จากนั้นแก้ไขคำว่า YOUR_USERNAME ในไฟล์ docs/index.html และ push ขึ้น branch main เวิร์กโฟลว์ .github/workflows/pages.yml จะ Deploy หน้านี้ให้อัตโนมัติทันที",
+            "เปิดแผง Presets แล้วคลิกปุ่มนำเข้า (Import) เพื่อเลือกไฟล์ Parametric EQ (.txt) จากฐานข้อมูล AutoEQ หรือ Equalizer APO ระบบจะแปลง Preamp, ความถี่, Gain และค่า Q เข้าสู่เอนจินทันที และเมื่อคุณผูกโปรไฟล์ไว้กับอุปกรณ์เสียงแต่ละชิ้น (Per-Device Profile) AuraEQ จะสลับค่า EQ ให้อัตโนมัติเมื่อคุณสลับระหว่างหูฟัง ลำโพง หรือ USB DAC",
           footer_tagline: "Modern Digital Mixer & System-Wide 10-Band Equalizer เขียนด้วย Pure Rust 100% ปลอดภัย ไร้ unsafe code",
           footer_docs: "เอกสารทางเทคนิค",
           footer_project: "นำทางหน้าเว็บ",
@@ -1020,11 +1111,17 @@
           hero_title: "Studio-Grade System-Wide EQ Built in Pure Rust",
           hero_subtitle:
             "AuraEQ is a modern digital mixer and 10-band parametric/graphic equalizer written in 100% safe Rust with zero unsafe code. Runs natively on Linux (PipeWire) and Windows (Equalizer APO) with backup-before-write safety.",
-          hero_cta_download: "Download v0.1.1",
+          hero_cta_download: "Download v0.2.0",
           hero_cta_demo: "Try Live EQ",
           demo_title: "Interactive 10-Band RBJ Biquad Curve",
-          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
+          demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking (62–8k) • Band 10: HighShelf (12 kHz) • Dashed: Master Tone",
           demo_reset: "Reset Flat",
+          demo_tone_badge: "Master Tone",
+          demo_tone_subtitle: "Bass 105 Hz • Treble 6 kHz • Tilt 1 kHz",
+          demo_tone_reset: "Reset Tone",
+          tone_bass: "Bass (105 Hz)",
+          tone_treble: "Treble (6 kHz)",
+          tone_tilt: "Tilt (1 kHz)",
           preset_flat: "Flat",
           preset_bass_boost: "Bass Boost",
           preset_super_bass: "Super Bass",
@@ -1033,34 +1130,34 @@
           preset_laptop: "Laptop Speakers",
           stat_unsafe_title: "Memory Safety",
           stat_bands_title: "Parametric Engine",
-          stat_bands_desc: "6 Filter Types + HPF/LPF",
+          stat_bands_desc: "6 Filter Types + HPF/LPF + Master Tone",
           stat_presets_title: "Built-in Presets",
-          stat_presets_desc: "+ JSON / TOML Profiles",
-          stat_dsp_title: "Precision DSP",
-          stat_dsp_desc: "RBJ Biquad • Real-time Stereo L/R",
+          stat_presets_desc: "+ AutoEQ .txt / JSON / TOML",
+          stat_spectrum_title: "Spectrum Styles",
+          stat_spectrum_desc: "Smooth • RTA Bars • LED • Line",
           features_kicker: "Core Capabilities",
           features_title: "Engineered for Audio Fidelity & System Safety",
           features_subtitle: "High-precision deterministic DSP paired with safe, native OS audio integration.",
-          feat1_title: "Modern Digital Mixer & Graphic Modes",
+          feat1_title: "Modern Digital Mixer, Master Tone & Graphic EQ",
           feat1_desc:
-            "Full 6-filter parametric support (LowShelf, Bell, HighShelf, HPF, LPF, Notch), interactive 2D response curve, rotary knobs, and instant A/B comparison.",
-          feat2_title: "Native System-Wide Audio Integration",
+            "6 filter types plus dedicated HPF/LPF and layered Master Tone (Bass 105 Hz / Treble 6 kHz / Tilt 1 kHz + Lock), A/B slots, Undo/Redo (Ctrl+Z/Ctrl+Y), and studio keyboard shortcuts.",
+          feat2_title: "Native System-Wide Audio & Per-Device Profiles",
           feat2_desc:
-            "Drives PipeWire 1.0+ built-in filter-chain on Linux with glitch-free chunked pw-cli sync and generates clean Equalizer APO configs on Windows 10/11.",
-          feat3_title: "Safety-First Audio Architecture",
+            "PipeWire 1.0+ live filter-chain (pw-cli + stereo balance) on Linux & Equalizer APO on Windows 10/11, plus Per-Device Profile auto-switching for headphones, speakers, and DACs.",
+          feat3_title: "Safety-First Audio & Persistent Backup Manager",
           feat3_desc:
-            "Automatic timestamped backups before every write, feedback-loop prevention, spike-free volume handoff & restore, plus a soft-knee limiter.",
-          feat4_title: "Stereo L/R Peak-Hold & 64-Band FFT Spectrum",
+            "Backup-Before-Write, Backup Manager UI (browse & restore snapshots even after app restarts), feedback-loop protection, and soft-knee anti-clipping limiter.",
+          feat4_title: "Pro Studio Graph & 4-Style 64-Band FFT Spectrum",
           feat4_desc:
-            "Real-time left/right peak-hold meters and a smooth 64-band FFT spectrum analyzer supporting both Live System Monitor and Synthetic Test Signal.",
-          feat5_title: "Bilingual EN / ไทย Native Desktop UI",
+            "4 selectable styles (Smooth Gradient, RTA Bars, LED Matrix, Minimal Line), RTA slope tilt (0 / 3 / 4.5 dB/oct), adjustable smoothing, peak-hold, SUB–AIR frequency zones, hover note crosshair, and dual-layer Peak+RMS stereo meters.",
+          feat5_title: "AutoEQ Headphone Import & Bilingual EN/TH UI",
           feat5_desc:
-            "Built with egui 0.38 / eframe 0.38 using native OS window decorations, automatic Thai/English system font loading, and 5 built-in app themes (Dark Studio, Studio Light, Midnight, Analog Warm, and System OS auto-follow).",
-          feat6_title: "Fast, Lightweight Pure Rust",
+            "One-click AutoEQ / Equalizer APO .txt, JSON, and TOML import/export, searchable categorized presets, 5 built-in themes, and crisp Thai/English UI (egui 0.38).",
+          feat6_title: "Fast, Lightweight Pure Rust (Zero Electron)",
           feat6_desc:
-            "Single native binary with zero Electron overhead, strict multi-crate boundaries, full validation suite, and permissive MIT License.",
+            "Single native binary, zero unsafe code, strict multi-crate architecture, 130 automated tests, and permissive MIT License.",
           download_kicker: "Direct Download",
-          download_title: "Download AuraEQ v0.1.1 Ready-to-Run",
+          download_title: "Download AuraEQ v0.2.0 Ready-to-Run",
           download_subtitle: "Pre-built native Rust release binaries for Linux and Windows — no compiler required.",
           dl_linux_title: "Linux (x86_64 • PipeWire)",
           dl_linux_desc: "For Zorin OS / Ubuntu / Debian / Fedora / Arch — includes auraeq binary, .desktop launcher, icon & PipeWire guide.",
@@ -1108,13 +1205,13 @@
             "Yes. On Linux, applying writes a PipeWire filter-chain configuration so PipeWire continues processing audio in the background. On Windows, Equalizer APO applies the generated config inside the OS audio pipeline even after closing AuraEQ.",
           faq2_q: "2. How does AuraEQ prevent clipping and sudden volume spikes?",
           faq2_a:
-            "AuraEQ calculates recommended Auto-Headroom preamp compensation from your curve's maximum boost, protects peaks with a soft-knee limiter in the DSP path, and safely transfers sink volume during PipeWire handoff and restore.",
+            "AuraEQ calculates recommended Auto-Headroom preamp compensation from the combined peak boost of all 10 bands and Master Tone, protects peaks with a soft-knee limiter in the DSP path, and safely transfers sink volume during PipeWire handoff and restore.",
           faq3_q: "3. What is the difference between Live Monitor and Test Signal?",
           faq3_a:
-            "Live Monitor captures your actual system playback stream to drive the 64-band FFT spectrum and Stereo L/R meters in real time. Synthetic Test Signal generates deterministic internal DSP tones so you can verify EQ shaping without playing media.",
-          faq4_q: "4. How can I publish my own fork on GitHub Pages?",
+            "Live Monitor captures your actual system playback stream to drive the 64-band FFT spectrum (4 selectable styles: Smooth, RTA Bars, LED Matrix, Minimal Line) and dual-layer Peak+RMS Stereo L/R meters in real time. Synthetic Test Signal generates deterministic internal DSP tones so you can verify EQ shaping without playing media.",
+          faq4_q: "4. How do AutoEQ (.txt) import and Per-Device Profiles work in v0.2.0?",
           faq4_a:
-            "Open Settings > Pages in your forked GitHub repository, set Source to \"GitHub Actions\", replace YOUR_USERNAME in docs/index.html, and push to main. The included .github/workflows/pages.yml workflow deploys docs/ automatically.",
+            "Open the Presets panel and click Import to load any AutoEQ or Equalizer APO ParametricEQ .txt file — AuraEQ maps preamp, frequencies, gains, and Q values directly into its 10-band engine. With Per-Device Profiles enabled, AuraEQ remembers and auto-switches your saved EQ profile whenever you change between headphones, speakers, or USB DACs.",
           footer_tagline: "Modern Digital Mixer & System-Wide 10-Band Equalizer written in 100% safe Pure Rust.",
           footer_docs: "Documentation",
           footer_project: "Navigation",
@@ -1189,21 +1286,21 @@
       const MAX_DB = 15;
       const SVG_W = 640;
       const SVG_H = 210;
-      const PAD = { top: 14, right: 16, bottom: 24, left: 36 };
+      const PAD = { top: 18, right: 16, bottom: 24, left: 36 };
       const PLOT_W = SVG_W - PAD.left - PAD.right;
       const PLOT_H = SVG_H - PAD.top - PAD.bottom;
 
       const BANDS = [
-        { freq: 45, label: "45", type: "lowshelf", q: 0.707 },
-        { freq: 80, label: "80", type: "peaking", q: 1.41 },
-        { freq: 160, label: "160", type: "peaking", q: 1.41 },
-        { freq: 320, label: "320", type: "peaking", q: 1.41 },
-        { freq: 640, label: "640", type: "peaking", q: 1.41 },
-        { freq: 1250, label: "1.2k", type: "peaking", q: 1.41 },
-        { freq: 2500, label: "2.5k", type: "peaking", q: 1.41 },
-        { freq: 5000, label: "5k", type: "peaking", q: 1.41 },
-        { freq: 8000, label: "8k", type: "peaking", q: 1.41 },
-        { freq: 12000, label: "12k", type: "highshelf", q: 0.707 },
+        { freq: 45, label: "45", type: "lowshelf", q: 0.7071 },
+        { freq: 62, label: "62", type: "peaking", q: 1.4142 },
+        { freq: 125, label: "125", type: "peaking", q: 1.4142 },
+        { freq: 250, label: "250", type: "peaking", q: 1.4142 },
+        { freq: 500, label: "500", type: "peaking", q: 1.4142 },
+        { freq: 1000, label: "1k", type: "peaking", q: 1.4142 },
+        { freq: 2000, label: "2k", type: "peaking", q: 1.4142 },
+        { freq: 4000, label: "4k", type: "peaking", q: 1.4142 },
+        { freq: 8000, label: "8k", type: "peaking", q: 1.4142 },
+        { freq: 12000, label: "12k", type: "highshelf", q: 0.7071 },
       ];
 
       const PRESETS = {
@@ -1217,6 +1314,9 @@
 
       let bandGains = [...PRESETS.studio_shelf.gains];
       let hpfEnabled = PRESETS.studio_shelf.hpf;
+      let toneBass = 0;
+      let toneTreble = 0;
+      let toneTilt = 0;
       let activePreset = "studio_shelf";
       let lastRecommendedHeadroom = 0;
 
@@ -1371,6 +1471,45 @@
           label.textContent = text;
           gridLayer.appendChild(label);
         });
+
+        // Subtle SUB–AIR studio frequency zone labels along the top edge
+        const zones = [
+          { f: Math.sqrt(20 * 60), text: "SUB" },
+          { f: Math.sqrt(60 * 250), text: "BASS" },
+          { f: Math.sqrt(250 * 2000), text: "MID" },
+          { f: Math.sqrt(2000 * 6000), text: "PRESENCE" },
+          { f: Math.sqrt(6000 * 20000), text: "AIR" },
+        ];
+        zones.forEach(({ f, text }) => {
+          const x = freqToX(f);
+          const zoneLabel = document.createElementNS(svgNS, "text");
+          zoneLabel.setAttribute("x", x.toFixed(1));
+          zoneLabel.setAttribute("y", "11");
+          zoneLabel.setAttribute("text-anchor", "middle");
+          zoneLabel.setAttribute("fill", "currentColor");
+          zoneLabel.setAttribute("fill-opacity", "0.42");
+          zoneLabel.setAttribute("font-size", "8");
+          zoneLabel.setAttribute("font-weight", "600");
+          zoneLabel.setAttribute("letter-spacing", "0.08em");
+          zoneLabel.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
+          zoneLabel.textContent = text;
+          gridLayer.appendChild(zoneLabel);
+        });
+      }
+
+      function computeMasterToneFilters() {
+        const toneFilters = [];
+        if (Math.abs(toneBass) >= 0.05) {
+          toneFilters.push(computeBiquadCoeffs("lowshelf", 105, toneBass, 0.7071));
+        }
+        if (Math.abs(toneTreble) >= 0.05) {
+          toneFilters.push(computeBiquadCoeffs("highshelf", 6000, toneTreble, 0.7071));
+        }
+        if (Math.abs(toneTilt) >= 0.05) {
+          toneFilters.push(computeBiquadCoeffs("lowshelf", 1000, -toneTilt, 0.5));
+          toneFilters.push(computeBiquadCoeffs("highshelf", 1000, toneTilt, 0.5));
+        }
+        return toneFilters;
       }
 
       function updateHeadroomLabel() {
@@ -1384,23 +1523,33 @@
       }
 
       function renderEqCurve() {
-        const filters = BANDS.map((band, idx) => computeBiquadCoeffs(band.type, band.freq, bandGains[idx], band.q));
+        const eqFilters = BANDS.map((band, idx) => computeBiquadCoeffs(band.type, band.freq, bandGains[idx], band.q));
         if (hpfEnabled) {
-          filters.unshift(computeBiquadCoeffs("highpass", 80, 0, 0.7071));
+          eqFilters.unshift(computeBiquadCoeffs("highpass", 80, 0, 0.7071));
         }
+        const toneFilters = computeMasterToneFilters();
+        const hasTone = toneFilters.length > 0;
+        const allFilters = hasTone ? eqFilters.concat(toneFilters) : eqFilters;
 
         const samples = 180;
         let pathD = "";
+        let tonePathD = "";
         let maxCurveDb = 0;
 
         for (let i = 0; i <= samples; i++) {
           const t = i / samples;
           const freq = MIN_FREQ * Math.pow(MAX_FREQ / MIN_FREQ, t);
-          const db = evaluateChainDb(filters, freq);
+          const db = evaluateChainDb(allFilters, freq);
           if (db > maxCurveDb) maxCurveDb = db;
           const x = freqToX(freq);
           const y = dbToY(db);
           pathD += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+
+          if (hasTone) {
+            const toneDb = evaluateChainDb(toneFilters, freq);
+            const toneY = dbToY(toneDb);
+            tonePathD += i === 0 ? `M ${x.toFixed(1)} ${toneY.toFixed(1)}` : ` L ${x.toFixed(1)} ${toneY.toFixed(1)}`;
+          }
         }
 
         const zeroY = dbToY(0);
@@ -1410,6 +1559,7 @@
 
         document.getElementById("eqCurvePath")?.setAttribute("d", pathD);
         document.getElementById("eqFillPath")?.setAttribute("d", fillD);
+        document.getElementById("eqTonePath")?.setAttribute("d", hasTone ? tonePathD : "");
 
         const nodesLayer = document.getElementById("eqNodesLayer");
         if (nodesLayer) {
@@ -1417,7 +1567,7 @@
           nodesLayer.innerHTML = "";
           BANDS.forEach((band, idx) => {
             const x = freqToX(band.freq);
-            const y = dbToY(evaluateChainDb(filters, band.freq));
+            const y = dbToY(evaluateChainDb(allFilters, band.freq));
             const circle = document.createElementNS(svgNS, "circle");
             circle.setAttribute("cx", x.toFixed(1));
             circle.setAttribute("cy", y.toFixed(1));
@@ -1495,6 +1645,22 @@
         return v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1);
       }
 
+      function syncToneSlidersToState() {
+        const bassSlider = document.getElementById("toneBassSlider");
+        const bassVal = document.getElementById("toneBassVal");
+        const trebleSlider = document.getElementById("toneTrebleSlider");
+        const trebleVal = document.getElementById("toneTrebleVal");
+        const tiltSlider = document.getElementById("toneTiltSlider");
+        const tiltVal = document.getElementById("toneTiltVal");
+
+        if (bassSlider) bassSlider.value = String(toneBass);
+        if (bassVal) bassVal.textContent = `${formatDb(toneBass)} dB`;
+        if (trebleSlider) trebleSlider.value = String(toneTreble);
+        if (trebleVal) trebleVal.textContent = `${formatDb(toneTreble)} dB`;
+        if (tiltSlider) tiltSlider.value = String(toneTilt);
+        if (tiltVal) tiltVal.textContent = `${formatDb(toneTilt)} dB`;
+      }
+
       function syncSlidersToState() {
         BANDS.forEach((_, idx) => {
           const input = document.getElementById(`bandSlider-${idx}`);
@@ -1504,6 +1670,7 @@
         });
         const hpfToggle = document.getElementById("hpfToggle");
         if (hpfToggle) hpfToggle.checked = hpfEnabled;
+        syncToneSlidersToState();
       }
 
       function selectPreset(name) {
@@ -1529,7 +1696,36 @@
         renderEqCurve();
       });
 
+      document.getElementById("toneBassSlider")?.addEventListener("input", (e) => {
+        toneBass = parseFloat(e.target.value);
+        syncToneSlidersToState();
+        renderEqCurve();
+      });
+
+      document.getElementById("toneTrebleSlider")?.addEventListener("input", (e) => {
+        toneTreble = parseFloat(e.target.value);
+        syncToneSlidersToState();
+        renderEqCurve();
+      });
+
+      document.getElementById("toneTiltSlider")?.addEventListener("input", (e) => {
+        toneTilt = parseFloat(e.target.value);
+        syncToneSlidersToState();
+        renderEqCurve();
+      });
+
+      document.getElementById("resetToneBtn")?.addEventListener("click", () => {
+        toneBass = 0;
+        toneTreble = 0;
+        toneTilt = 0;
+        syncToneSlidersToState();
+        renderEqCurve();
+      });
+
       document.getElementById("resetEqBtn")?.addEventListener("click", () => {
+        toneBass = 0;
+        toneTreble = 0;
+        toneTilt = 0;
         selectPreset("flat");
       });
 

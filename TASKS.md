@@ -30,10 +30,18 @@ Status Legend:
 
 ---
 
-## Next Phase (v0.2+) — Backlog
-- [ ] **Live GUI Visual Verification:** Run interactive desktop checks on Zorin OS (Wayland/X11) and Windows to verify layout, HiDPI scaling, Thai/English font rendering, and dark theme polish
+## Stage D — v0.2.0 Studio Features & Workflow Polish
 - [x] **Live PipeWire Control (`pw-cli`):** Managed live PipeWire filter-chain runner (`pipewire -c`), automatic playback stream routing (`pactl`), and real-time `pw-cli` slider/preamp synchronization without restarting or reloading the graph
-- [ ] **Live Audio Monitor Tap:** Connect real system loopback capture to `SpectrumAnalyzer` for live RTA metering alongside simulated demo fallback
-- [ ] **Per-Device Profiles:** Auto-switch EQ presets when output devices change (e.g., Headphones vs. Speakers)
-- [ ] **Parametric EQ & AutoEQ Import:** Enable per-band frequency, filter type, and Q-factor editing plus AutoEQ / Equalizer APO `.txt` profile import and A/B comparison slots
+- [x] **Live Audio Monitor Tap:** Real system loopback capture (`parec`) feeding `SpectrumAnalyzer` and independent stereo Peak + RMS metering alongside DSP Test Signal mode (`Pink`, `White`, `Multi`, `Sweep`)
+- [x] **Parametric EQ & AutoEQ Import/Export:** Per-band frequency, filter type (`LS`, `PK`, `HS`, `HPF`, `LPF`, `Notch`), Q-factor editing, dedicated HPF/LPF strip, A/B comparison slots, preset search & categories, and AutoEQ / Equalizer APO `.txt` / JSON / TOML import/export modal
+- [x] **Per-Device Profiles:** Pin saved presets to specific output devices and auto-switch curves on device selection
+- [x] **Undo / Redo & Global Studio Shortcuts:** Bounded 64-step drag-coalesced `EqHistory` with toolbar `↶`/`↷` buttons and keyboard shortcuts (`Ctrl+Z/Y`, `Ctrl+S`, `Ctrl+I`, `Space`, `A/B`, `1–0`, `Up/Down`)
+- [x] **Interactive Graph Precision & Peak-Hold:** `±15 dB` / `±6 dB` vertical zoom, FFT spectrum peak-hold trace, and hover crosshair with frequency, musical note (`A4`), and EQ readout
+- [x] **Stereo Balance & Dual Peak+RMS Metering:** Attenuation-only stereo balance across DSP, PipeWire (`pactl`), and Equalizer APO (`Channel: L/R`) plus overlaid RMS+Peak stereo meters
+- [x] **Persistent Backup Discovery & Backup Manager:** Cross-restart `AudioBackend::list_backups()` discovery and clickable Backup Manager modal for browsing and restoring snapshots
+- [x] **Master Tone Layer (`Bass / Treble / Tilt EQ`):** Non-destructive post-EQ Master Tone shelf layer (105 Hz Bass, 6 kHz Treble, 1 kHz Mastering Tilt) across DSP, PipeWire, Equalizer APO, AutoEQ export, settings lock-across-presets, and compact GUI strip with graph contour overlay
+- [x] **Frequency Response & Spectrum Visual Redesign:** 4 spectrum render modes (`SmoothGradient`, `RtaBars`, `LedMatrix`, `MinimalLine`), studio RTA slope tilt (`0 / 3 / 4.5 dB/oct`), persisted FFT smoothing, per-vertex gradient EQ curve fills, `SUB–AIR` frequency zone strips, live floating drag callout pill, and single-row Graph Card header with Style/RTA popover
+
+## Next Phase (v0.3+) — Backlog
+- [ ] **Live GUI Visual Verification:** Run interactive desktop checks on Zorin OS (Wayland/X11) and Windows to verify layout, HiDPI scaling, Thai/English font rendering, and dark/light theme polish
 - [ ] **System Tray & Native Packaging:** Add Linux/Windows system tray quick controls (bypass, preset switcher) and build pipelines for `.AppImage`, `.deb`, Flatpak, and Windows MSI/NSIS installers

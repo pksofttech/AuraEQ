@@ -1,14 +1,16 @@
 use crate::biquad::{BiquadCoeffs, BiquadFilter, FilterKind};
 use crate::limiter::SoftLimiter;
 use crate::params::{
-    BAND_COUNT, DEFAULT_BAND_FILTER_KINDS, EqParameters, SHELF_DEFAULT_Q, db_to_linear,
-    linear_to_db,
+    BAND_COUNT, DEFAULT_BAND_FILTER_KINDS, EqParameters, SHELF_DEFAULT_Q, TONE_BASS_FREQ_HZ,
+    TONE_TILT_FREQ_HZ, TONE_TILT_Q, TONE_TREBLE_FREQ_HZ, db_to_linear, linear_to_db,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeterSnapshot {
     pub peak_left_db: f32,
     pub peak_right_db: f32,
+    pub rms_left_db: f32,
+    pub rms_right_db: f32,
     pub clipped: bool,
     pub headroom_db: f32,
 }
@@ -18,6 +20,8 @@ impl Default for MeterSnapshot {
         Self {
             peak_left_db: -120.0,
             peak_right_db: -120.0,
+            rms_left_db: -120.0,
+            rms_right_db: -120.0,
             clipped: false,
             headroom_db: 0.0,
         }
@@ -31,10 +35,19 @@ pub struct GraphicEqualizer {
     hpf_filters: [BiquadFilter; 2],
     lpf_filters: [BiquadFilter; 2],
     filters: [[BiquadFilter; BAND_COUNT]; 2],
+    tone_bass_filters: [BiquadFilter; 2],
+    tone_treble_filters: [BiquadFilter; 2],
+    tone_tilt_low_filters: [BiquadFilter; 2],
+    tone_tilt_high_filters: [BiquadFilter; 2],
     preamp_linear: f32,
+    balance_left_gain: f32,
+    balance_right_gain: f32,
     limiter: SoftLimiter,
     peak_left: f32,
     peak_right: f32,
+    sum_sq_left: f64,
+    sum_sq_right: f64,
+    rms_frames: u64,
     clipped: bool,
 }
 
@@ -53,10 +66,19 @@ impl GraphicEqualizer {
             hpf_filters: [BiquadFilter::default(); 2],
             lpf_filters: [BiquadFilter::default(); 2],
             filters: [[BiquadFilter::default(); BAND_COUNT]; 2],
+            tone_bass_filters: [BiquadFilter::default(); 2],
+            tone_treble_filters: [BiquadFilter::default(); 2],
+            tone_tilt_low_filters: [BiquadFilter::default(); 2],
+            tone_tilt_high_filters: [BiquadFilter::default(); 2],
             preamp_linear: 1.0,
+            balance_left_gain: 1.0,
+            balance_right_gain: 1.0,
             limiter: SoftLimiter::default(),
             peak_left: 0.0,
             peak_right: 0.0,
+            sum_sq_left: 0.0,
+            sum_sq_right: 0.0,
+            rms_frames: 0,
             clipped: false,
         };
         eq.rebuild_coefficients();
@@ -108,11 +130,26 @@ impl GraphicEqualizer {
                 filter.reset();
             }
         }
+        for filter in &mut self.tone_bass_filters {
+            filter.reset();
+        }
+        for filter in &mut self.tone_treble_filters {
+            filter.reset();
+        }
+        for filter in &mut self.tone_tilt_low_filters {
+            filter.reset();
+        }
+        for filter in &mut self.tone_tilt_high_filters {
+            filter.reset();
+        }
     }
 
     pub fn reset_meters(&mut self) {
         self.peak_left = 0.0;
         self.peak_right = 0.0;
+        self.sum_sq_left = 0.0;
+        self.sum_sq_right = 0.0;
+        self.rms_frames = 0;
         self.clipped = false;
         self.limiter.reset();
     }
@@ -124,6 +161,7 @@ impl GraphicEqualizer {
 
     fn rebuild_coefficients(&mut self) {
         self.preamp_linear = db_to_linear(self.params.preamp_db);
+        (self.balance_left_gain, self.balance_right_gain) = self.params.balance_gains();
         let sr = f64::from(self.sample_rate);
 
         let hpf_coeffs = if self.params.hpf_enabled {
@@ -163,6 +201,57 @@ impl GraphicEqualizer {
             self.filters[0][band_idx].set_coeffs(coeffs);
             self.filters[1][band_idx].set_coeffs(coeffs);
         }
+
+        let tone_bass_coeffs = if self.params.tone_bass_db.abs() >= 0.05 {
+            BiquadCoeffs::low_shelf(
+                f64::from(TONE_BASS_FREQ_HZ),
+                sr,
+                f64::from(self.params.tone_bass_db),
+                f64::from(SHELF_DEFAULT_Q),
+            )
+        } else {
+            BiquadCoeffs::identity()
+        };
+        self.tone_bass_filters[0].set_coeffs(tone_bass_coeffs);
+        self.tone_bass_filters[1].set_coeffs(tone_bass_coeffs);
+
+        let tone_treble_coeffs = if self.params.tone_treble_db.abs() >= 0.05 {
+            BiquadCoeffs::high_shelf(
+                f64::from(TONE_TREBLE_FREQ_HZ),
+                sr,
+                f64::from(self.params.tone_treble_db),
+                f64::from(SHELF_DEFAULT_Q),
+            )
+        } else {
+            BiquadCoeffs::identity()
+        };
+        self.tone_treble_filters[0].set_coeffs(tone_treble_coeffs);
+        self.tone_treble_filters[1].set_coeffs(tone_treble_coeffs);
+
+        let (tone_tilt_low_coeffs, tone_tilt_high_coeffs) =
+            if self.params.tone_tilt_db.abs() >= 0.05 {
+                let tilt_db = f64::from(self.params.tone_tilt_db);
+                (
+                    BiquadCoeffs::low_shelf(
+                        f64::from(TONE_TILT_FREQ_HZ),
+                        sr,
+                        -tilt_db,
+                        f64::from(TONE_TILT_Q),
+                    ),
+                    BiquadCoeffs::high_shelf(
+                        f64::from(TONE_TILT_FREQ_HZ),
+                        sr,
+                        tilt_db,
+                        f64::from(TONE_TILT_Q),
+                    ),
+                )
+            } else {
+                (BiquadCoeffs::identity(), BiquadCoeffs::identity())
+            };
+        self.tone_tilt_low_filters[0].set_coeffs(tone_tilt_low_coeffs);
+        self.tone_tilt_low_filters[1].set_coeffs(tone_tilt_low_coeffs);
+        self.tone_tilt_high_filters[0].set_coeffs(tone_tilt_high_coeffs);
+        self.tone_tilt_high_filters[1].set_coeffs(tone_tilt_high_coeffs);
     }
 
     /// Processes a stereo sample pair in-place with zero heap allocations or locks.
@@ -176,8 +265,8 @@ impl GraphicEqualizer {
             return (in_l, in_r);
         }
 
-        let mut l = in_l * self.preamp_linear;
-        let mut r = in_r * self.preamp_linear;
+        let mut l = in_l * self.preamp_linear * self.balance_left_gain;
+        let mut r = in_r * self.preamp_linear * self.balance_right_gain;
 
         l = self.hpf_filters[0].process(l);
         r = self.hpf_filters[1].process(r);
@@ -188,6 +277,15 @@ impl GraphicEqualizer {
             l = self.filters[0][band_idx].process(l);
             r = self.filters[1][band_idx].process(r);
         }
+
+        l = self.tone_bass_filters[0].process(l);
+        r = self.tone_bass_filters[1].process(r);
+        l = self.tone_treble_filters[0].process(l);
+        r = self.tone_treble_filters[1].process(r);
+        l = self.tone_tilt_low_filters[0].process(l);
+        r = self.tone_tilt_low_filters[1].process(r);
+        l = self.tone_tilt_high_filters[0].process(l);
+        r = self.tone_tilt_high_filters[1].process(r);
 
         let mut clip_event = false;
         if self.params.limiter_enabled {
@@ -225,6 +323,9 @@ impl GraphicEqualizer {
         if abs_r > self.peak_right {
             self.peak_right = abs_r;
         }
+        self.sum_sq_left += f64::from(left) * f64::from(left);
+        self.sum_sq_right += f64::from(right) * f64::from(right);
+        self.rms_frames = self.rms_frames.saturating_add(1);
         if clip_event || abs_l >= 1.0 || abs_r >= 1.0 {
             self.clipped = true;
         }
@@ -232,9 +333,20 @@ impl GraphicEqualizer {
 
     #[must_use]
     pub fn meter_snapshot(&self) -> MeterSnapshot {
+        let (rms_left, rms_right) = if self.rms_frames > 0 {
+            let frames = self.rms_frames as f64;
+            (
+                (self.sum_sq_left / frames).sqrt() as f32,
+                (self.sum_sq_right / frames).sqrt() as f32,
+            )
+        } else {
+            (0.0, 0.0)
+        };
         MeterSnapshot {
             peak_left_db: linear_to_db(self.peak_left),
             peak_right_db: linear_to_db(self.peak_right),
+            rms_left_db: linear_to_db(rms_left),
+            rms_right_db: linear_to_db(rms_right),
             clipped: self.clipped || self.limiter.clipped(),
             headroom_db: self.params.recommended_headroom_preamp_db(),
         }
@@ -260,11 +372,84 @@ impl GraphicEqualizer {
                 .magnitude_response_db(freq, sr);
         }
 
+        total_db += self.tone_bass_filters[0]
+            .coeffs()
+            .magnitude_response_db(freq, sr);
+        total_db += self.tone_treble_filters[0]
+            .coeffs()
+            .magnitude_response_db(freq, sr);
+        total_db += self.tone_tilt_low_filters[0]
+            .coeffs()
+            .magnitude_response_db(freq, sr);
+        total_db += self.tone_tilt_high_filters[0]
+            .coeffs()
+            .magnitude_response_db(freq, sr);
+
         if total_db.is_finite() {
             total_db as f32
         } else {
             0.0
         }
+    }
+
+    /// Returns the combined Master Tone (`Bass`, `Treble`, `Tilt`) magnitude response in dB at `freq_hz`.
+    /// Returns `0.0` when EQ is bypassed or `freq_hz` is invalid.
+    #[must_use]
+    pub fn tone_frequency_response_db(&self, freq_hz: f32) -> f32 {
+        if !self.params.enabled || !freq_hz.is_finite() || freq_hz <= 0.0 {
+            return 0.0;
+        }
+
+        let freq = f64::from(freq_hz);
+        let sr = f64::from(self.sample_rate);
+        let total_db = self.tone_bass_filters[0]
+            .coeffs()
+            .magnitude_response_db(freq, sr)
+            + self.tone_treble_filters[0]
+                .coeffs()
+                .magnitude_response_db(freq, sr)
+            + self.tone_tilt_low_filters[0]
+                .coeffs()
+                .magnitude_response_db(freq, sr)
+            + self.tone_tilt_high_filters[0]
+                .coeffs()
+                .magnitude_response_db(freq, sr);
+
+        if total_db.is_finite() {
+            total_db as f32
+        } else {
+            0.0
+        }
+    }
+
+    /// Evaluates logarithmically spaced `(freq_hz, response_db)` points for the Master Tone contour.
+    #[must_use]
+    pub fn sample_tone_curve(
+        &self,
+        num_points: usize,
+        min_hz: f32,
+        max_hz: f32,
+    ) -> Vec<(f32, f32)> {
+        if num_points == 0 {
+            return Vec::new();
+        }
+        let safe_min = min_hz.max(10.0);
+        let safe_max = max_hz.max(safe_min + 1.0);
+        if num_points == 1 {
+            return vec![(safe_min, self.tone_frequency_response_db(safe_min))];
+        }
+
+        let log_min = safe_min.ln();
+        let log_max = safe_max.ln();
+        let denom = (num_points - 1) as f32;
+
+        let mut points = Vec::with_capacity(num_points);
+        for i in 0..num_points {
+            let t = i as f32 / denom;
+            let freq = (log_min + t * (log_max - log_min)).exp();
+            points.push((freq, self.tone_frequency_response_db(freq)));
+        }
+        points
     }
 
     /// Returns a single band's magnitude response in dB at `freq_hz`.

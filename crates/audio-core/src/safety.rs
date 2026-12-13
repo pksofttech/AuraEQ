@@ -77,6 +77,26 @@ impl SafetyGuard {
                 "lpf_freq_hz must be a finite number".to_string(),
             ));
         }
+        if !params.balance.is_finite() {
+            return Err(AudioError::ConfigError(
+                "balance must be a finite number".to_string(),
+            ));
+        }
+        if !params.tone_bass_db.is_finite() {
+            return Err(AudioError::ConfigError(
+                "tone_bass_db must be a finite number".to_string(),
+            ));
+        }
+        if !params.tone_treble_db.is_finite() {
+            return Err(AudioError::ConfigError(
+                "tone_treble_db must be a finite number".to_string(),
+            ));
+        }
+        if !params.tone_tilt_db.is_finite() {
+            return Err(AudioError::ConfigError(
+                "tone_tilt_db must be a finite number".to_string(),
+            ));
+        }
 
         Ok(params.sanitized())
     }

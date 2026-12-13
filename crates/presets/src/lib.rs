@@ -1,15 +1,20 @@
+pub mod autoeq;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use aura_dsp::{
     BAND_COUNT, BAND_FREQUENCIES, DEFAULT_BAND_ENABLED, DEFAULT_BAND_FILTER_KINDS,
     DEFAULT_BAND_Q_FACTORS, DEFAULT_HPF_FREQ_HZ, DEFAULT_LPF_FREQ_HZ, EqParameters, FilterKind,
-    HPF_MAX_HZ, HPF_MIN_HZ, LPF_MAX_HZ, LPF_MIN_HZ, MAX_FREQ_HZ, MAX_GAIN_DB, MAX_PREAMP_DB, MAX_Q,
-    MIN_FREQ_HZ, MIN_GAIN_DB, MIN_PREAMP_DB, MIN_Q,
+    HPF_MAX_HZ, HPF_MIN_HZ, LPF_MAX_HZ, LPF_MIN_HZ, MAX_BALANCE, MAX_FREQ_HZ, MAX_GAIN_DB,
+    MAX_PREAMP_DB, MAX_Q, MAX_TILT_DB, MAX_TONE_DB, MIN_BALANCE, MIN_FREQ_HZ, MIN_GAIN_DB,
+    MIN_PREAMP_DB, MIN_Q, MIN_TILT_DB, MIN_TONE_DB,
 };
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub use autoeq::{export_autoeq_txt, parse_autoeq_txt};
 
 #[derive(Debug, Error)]
 pub enum PresetError {
@@ -31,6 +36,9 @@ pub enum PresetError {
     #[error("TOML deserialization error: {0}")]
     TomlDeserialize(#[from] toml::de::Error),
 
+    #[error("AutoEQ parse error: {0}")]
+    AutoEqParse(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -43,6 +51,16 @@ pub enum PresetCategory {
     Gaming,
     #[default]
     Custom,
+}
+
+impl PresetCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Reference,
+        Self::Music,
+        Self::Voice,
+        Self::Gaming,
+        Self::Custom,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +86,14 @@ pub struct Preset {
     pub lpf_enabled: bool,
     #[serde(default)]
     pub lpf_freq_hz: Option<f32>,
+    #[serde(default)]
+    pub balance: f32,
+    #[serde(default)]
+    pub tone_bass_db: Option<f32>,
+    #[serde(default)]
+    pub tone_treble_db: Option<f32>,
+    #[serde(default)]
+    pub tone_tilt_db: Option<f32>,
     #[serde(default)]
     pub builtin: bool,
 }
@@ -124,6 +150,32 @@ impl Preset {
                 DEFAULT_LPF_FREQ_HZ
             }
         });
+        let balance = if self.balance.is_finite() {
+            self.balance.clamp(MIN_BALANCE, MAX_BALANCE)
+        } else {
+            0.0
+        };
+        let tone_bass_db = self.tone_bass_db.map(|v| {
+            if v.is_finite() {
+                v.clamp(MIN_TONE_DB, MAX_TONE_DB)
+            } else {
+                0.0
+            }
+        });
+        let tone_treble_db = self.tone_treble_db.map(|v| {
+            if v.is_finite() {
+                v.clamp(MIN_TONE_DB, MAX_TONE_DB)
+            } else {
+                0.0
+            }
+        });
+        let tone_tilt_db = self.tone_tilt_db.map(|v| {
+            if v.is_finite() {
+                v.clamp(MIN_TILT_DB, MAX_TILT_DB)
+            } else {
+                0.0
+            }
+        });
 
         Self {
             name: self.name.trim().to_string(),
@@ -139,6 +191,10 @@ impl Preset {
             hpf_freq_hz,
             lpf_enabled: self.lpf_enabled,
             lpf_freq_hz,
+            balance,
+            tone_bass_db,
+            tone_treble_db,
+            tone_tilt_db,
             builtin: self.builtin,
         }
     }
@@ -156,6 +212,10 @@ impl Preset {
             hpf_freq_hz: self.hpf_freq_hz.unwrap_or(DEFAULT_HPF_FREQ_HZ),
             lpf_enabled: self.lpf_enabled,
             lpf_freq_hz: self.lpf_freq_hz.unwrap_or(DEFAULT_LPF_FREQ_HZ),
+            balance: self.balance,
+            tone_bass_db: self.tone_bass_db.unwrap_or(0.0),
+            tone_treble_db: self.tone_treble_db.unwrap_or(0.0),
+            tone_tilt_db: self.tone_tilt_db.unwrap_or(0.0),
             enabled,
             limiter_enabled,
         }
@@ -170,6 +230,7 @@ impl Preset {
         params: &EqParameters,
     ) -> Self {
         let clean = params.sanitized();
+        let has_tone = clean.has_active_tone();
         Self {
             name: name.into().trim().to_string(),
             category,
@@ -184,8 +245,20 @@ impl Preset {
             hpf_freq_hz: Some(clean.hpf_freq_hz),
             lpf_enabled: clean.lpf_enabled,
             lpf_freq_hz: Some(clean.lpf_freq_hz),
+            balance: clean.balance,
+            tone_bass_db: has_tone.then_some(clean.tone_bass_db),
+            tone_treble_db: has_tone.then_some(clean.tone_treble_db),
+            tone_tilt_db: has_tone.then_some(clean.tone_tilt_db),
             builtin: false,
         }
+    }
+
+    pub fn to_json_pretty(&self) -> Result<String, PresetError> {
+        Ok(serde_json::to_string_pretty(&self.sanitized())?)
+    }
+
+    pub fn to_toml_pretty(&self) -> Result<String, PresetError> {
+        Ok(toml::to_string_pretty(&self.sanitized())?)
     }
 }
 
@@ -210,6 +283,10 @@ fn builtin_preset(
         hpf_freq_hz: None,
         lpf_enabled: false,
         lpf_freq_hz: None,
+        balance: 0.0,
+        tone_bass_db: None,
+        tone_treble_db: None,
+        tone_tilt_db: None,
         builtin: true,
     }
 }
@@ -506,6 +583,55 @@ impl PresetManager {
         Ok(preset)
     }
 
+    pub fn import_autoeq_txt(&mut self, name: &str, text: &str) -> Result<Preset, PresetError> {
+        let preset = parse_autoeq_txt(name, text)?;
+        self.save_user_preset(preset.clone())?;
+        Ok(preset)
+    }
+
+    pub fn export_autoeq_txt(&self, name: &str) -> Result<String, PresetError> {
+        let preset = self
+            .find(name)
+            .ok_or_else(|| PresetError::NotFound(name.to_string()))?;
+        Ok(export_autoeq_txt(preset))
+    }
+
+    /// Auto-detects JSON, TOML, or AutoEQ/Equalizer APO `.txt` preset text and imports it.
+    pub fn import_auto_format(
+        &mut self,
+        fallback_name: &str,
+        text: &str,
+    ) -> Result<Preset, PresetError> {
+        let trimmed = text.trim_start_matches('\u{feff}').trim();
+        if trimmed.starts_with('{') {
+            self.import_json(trimmed)
+        } else if trimmed.lines().any(|line| {
+            let t = line.trim_start();
+            t.starts_with("gains_db") && t.contains('=')
+        }) {
+            self.import_toml(trimmed)
+        } else {
+            self.import_autoeq_txt(fallback_name, trimmed)
+        }
+    }
+
+    /// Searches all built-in and user presets by case-insensitive substring on name or description,
+    /// optionally filtered by category.
+    #[must_use]
+    pub fn search_presets(&self, query: &str, category: Option<PresetCategory>) -> Vec<Preset> {
+        let needle = query.trim().to_ascii_lowercase();
+        self.all_presets()
+            .into_iter()
+            .filter(|preset| {
+                let category_ok = category.is_none_or(|cat| preset.category == cat);
+                let query_ok = needle.is_empty()
+                    || preset.name.to_ascii_lowercase().contains(&needle)
+                    || preset.description.to_ascii_lowercase().contains(&needle);
+                category_ok && query_ok
+            })
+            .collect()
+    }
+
     fn is_builtin_name(&self, name: &str) -> bool {
         self.builtins
             .iter()
@@ -713,6 +839,10 @@ mod tests {
                 hpf_freq_hz: None,
                 lpf_enabled: false,
                 lpf_freq_hz: None,
+                balance: 0.0,
+                tone_bass_db: None,
+                tone_treble_db: None,
+                tone_tilt_db: None,
                 builtin: false,
             };
             let save_err = manager
@@ -741,6 +871,10 @@ mod tests {
             hpf_freq_hz: Some(80.0),
             lpf_enabled: false,
             lpf_freq_hz: Some(18_000.0),
+            balance: -0.25,
+            tone_bass_db: Some(2.5),
+            tone_treble_db: Some(-1.0),
+            tone_tilt_db: Some(1.5),
             builtin: false,
         };
         manager
@@ -756,6 +890,9 @@ mod tests {
         assert_eq!(from_json.gains_db, original.gains_db);
         assert_eq!(from_json.hpf_enabled, original.hpf_enabled);
         assert_eq!(from_json.hpf_freq_hz, original.hpf_freq_hz);
+        assert_eq!(from_json.tone_bass_db, original.tone_bass_db);
+        assert_eq!(from_json.tone_treble_db, original.tone_treble_db);
+        assert_eq!(from_json.tone_tilt_db, original.tone_tilt_db);
 
         let mut toml_tmp_mgr = PresetManager::new(TempDir::new().unwrap().path().to_path_buf());
         let from_toml = toml_tmp_mgr.import_toml(&toml_str).expect("import toml");
@@ -764,6 +901,15 @@ mod tests {
         assert_eq!(from_toml.gains_db, original.gains_db);
         assert_eq!(from_toml.hpf_enabled, original.hpf_enabled);
         assert_eq!(from_toml.hpf_freq_hz, original.hpf_freq_hz);
+        assert_eq!(from_toml.tone_bass_db, original.tone_bass_db);
+        assert_eq!(from_toml.tone_treble_db, original.tone_treble_db);
+        assert_eq!(from_toml.tone_tilt_db, original.tone_tilt_db);
+
+        let autoeq_export = export_autoeq_txt(&original);
+        assert!(autoeq_export.contains("Filter 12: ON LS Fc 105 Hz Gain 2.50 dB Q 0.707\n"));
+        assert!(autoeq_export.contains("Filter 13: ON HS Fc 6000 Hz Gain -1.00 dB Q 0.707\n"));
+        assert!(autoeq_export.contains("Filter 14: ON LS Fc 1000 Hz Gain -1.50 dB Q 0.500\n"));
+        assert!(autoeq_export.contains("Filter 15: ON HS Fc 1000 Hz Gain 1.50 dB Q 0.500\n"));
     }
 
     #[test]
@@ -798,5 +944,167 @@ mod tests {
         assert_eq!(params.hpf_freq_hz, DEFAULT_HPF_FREQ_HZ);
         assert!(!params.lpf_enabled);
         assert_eq!(params.lpf_freq_hz, DEFAULT_LPF_FREQ_HZ);
+        assert_eq!(params.balance, 0.0);
+        assert_eq!(params.tone_bass_db, 0.0);
+        assert_eq!(params.tone_treble_db, 0.0);
+        assert_eq!(params.tone_tilt_db, 0.0);
+    }
+
+    #[test]
+    fn autoeq_parametric_parse_and_export_roundtrip() {
+        let sample = "\
+# AutoEQ Sennheiser HD 650 (oratory1990)
+// Inline comment style
+Preamp: -6.2 dB
+Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71
+Filter 2: ON PK Fc 220 Hz Gain -1.8 dB Q 1.40
+Filter 3: OFF PK Fc 1000 Hz Gain 2.0 dB Q 2.00
+Filter 4: ON HSC Fc 10000 Hz Gain 3.2 dB Q 0.70
+Filter 5: ON NO Fc 5500 Hz Q 6.00
+";
+        let parsed = parse_autoeq_txt("HD 650 Harman", sample).expect("parse AutoEQ parametric");
+        assert_eq!(parsed.name, "HD 650 Harman");
+        assert_eq!(parsed.category, PresetCategory::Custom);
+        assert!(!parsed.builtin);
+        assert!((parsed.preamp_db - (-6.2)).abs() < 1e-4);
+
+        let freqs = parsed.freqs_hz.expect("freqs");
+        let qs = parsed.q_factors.expect("qs");
+        let kinds = parsed.filter_kinds.expect("kinds");
+        let enabled = parsed.band_enabled.expect("enabled");
+
+        assert_eq!(kinds[0], FilterKind::LowShelf);
+        assert!((freqs[0] - 105.0).abs() < 1e-3);
+        assert!((parsed.gains_db[0] - 5.5).abs() < 1e-3);
+        assert!((qs[0] - 0.71).abs() < 1e-3);
+        assert!(enabled[0]);
+
+        assert_eq!(kinds[1], FilterKind::Peaking);
+        assert!((freqs[1] - 220.0).abs() < 1e-3);
+        assert!((parsed.gains_db[1] - (-1.8)).abs() < 1e-3);
+
+        assert!(!enabled[2]);
+        assert_eq!(kinds[3], FilterKind::HighShelf);
+        assert_eq!(kinds[4], FilterKind::Notch);
+        assert_eq!(parsed.gains_db[4], 0.0);
+
+        // Unused trailing bands 5..10 must be disabled and 0 dB
+        for (idx, (&is_enabled, &gain)) in enabled
+            .iter()
+            .zip(parsed.gains_db.iter())
+            .enumerate()
+            .skip(5)
+        {
+            assert!(!is_enabled, "unused band {idx} should be disabled");
+            assert_eq!(gain, 0.0);
+        }
+
+        let exported = export_autoeq_txt(&parsed);
+        assert!(exported.contains("# AuraEQ Preset: HD 650 Harman\n"));
+        assert!(exported.contains("Preamp: -6.20 dB\n"));
+        assert!(exported.contains("Filter 1: ON LS Fc 105 Hz Gain 5.50 dB Q 0.710\n"));
+        assert!(exported.contains("Filter 3: OFF PK Fc 1000 Hz Gain 2.00 dB Q 2.000\n"));
+        assert!(exported.contains("Filter 5: ON NO Fc 5500 Hz Q 6.000\n"));
+
+        let reparsed = parse_autoeq_txt("HD 650 Roundtrip", &exported).expect("reparse exported");
+        assert!((reparsed.preamp_db - parsed.preamp_db).abs() < 1e-3);
+        assert_eq!(reparsed.filter_kinds, parsed.filter_kinds);
+        assert_eq!(reparsed.band_enabled, parsed.band_enabled);
+        for i in 0..BAND_COUNT {
+            assert!((reparsed.gains_db[i] - parsed.gains_db[i]).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn autoeq_overflow_hpf_lpf_and_graphiceq_interpolation_work() {
+        // 10 bands + Filter 11 HPQ + Filter 12 LPQ
+        let mut text = String::from("Preamp: -3.0 dB\n");
+        for (i, &freq) in BAND_FREQUENCIES.iter().enumerate() {
+            text.push_str(&format!(
+                "Filter {}: ON PK Fc {freq} Hz Gain 1.0 dB Q 1.414\n",
+                i + 1,
+            ));
+        }
+        text.push_str("Filter 11: ON HPQ Fc 85 Hz Q 0.707\n");
+        text.push_str("Filter 12: ON LPQ Fc 16000 Hz Q 0.707\n");
+
+        let parsed = parse_autoeq_txt("With Shelf Cuts", &text).expect("parse 12 filters");
+        assert!(parsed.hpf_enabled);
+        assert_eq!(parsed.hpf_freq_hz, Some(85.0));
+        assert!(parsed.lpf_enabled);
+        assert_eq!(parsed.lpf_freq_hz, Some(16_000.0));
+
+        let exported = export_autoeq_txt(&parsed);
+        assert!(exported.contains("Filter 11: ON HPQ Fc 85 Hz Q 0.707\n"));
+        assert!(exported.contains("Filter 12: ON LPQ Fc 16000 Hz Q 0.707\n"));
+
+        // GraphicEQ log-frequency interpolation test
+        let graphic = "Preamp: -2.0 dB\nGraphicEQ: 20 6.0; 1000 0.0; 20000 -4.0\n";
+        let geq = parse_autoeq_txt("GraphicEQ Import", graphic).expect("parse GraphicEQ");
+        assert!((geq.preamp_db - (-2.0)).abs() < 1e-4);
+        assert!(
+            (geq.gains_db[5] - 0.0).abs() < 1e-3,
+            "1000 Hz should be 0 dB"
+        );
+        assert!(geq.gains_db[0] > 3.0 && geq.gains_db[0] < 6.0);
+        assert!(geq.gains_db[9] < 0.0 && geq.gains_db[9] > -4.0);
+
+        // Invalid / empty AutoEQ text fails with AutoEqParse
+        assert!(matches!(
+            parse_autoeq_txt("Bad", "   # only comment\n"),
+            Err(PresetError::AutoEqParse(_))
+        ));
+    }
+
+    #[test]
+    fn preset_manager_auto_format_import_and_search() {
+        let tmp = TempDir::new().expect("tempdir");
+        let mut manager = PresetManager::new(tmp.path().to_path_buf());
+
+        // Import AutoEQ text via import_auto_format
+        let autoeq_text = "Preamp: -4.0 dB\nFilter 1: ON PK Fc 100 Hz Gain 4.0 dB Q 1.0\n";
+        let imported_txt = manager
+            .import_auto_format("AutoEQ Test", autoeq_text)
+            .expect("import auto format autoeq");
+        assert_eq!(imported_txt.name, "AutoEQ Test");
+        assert!(
+            manager
+                .export_autoeq_txt("AutoEQ Test")
+                .expect("export autoeq")
+                .contains("Preamp: -4.00 dB")
+        );
+
+        // Import JSON via import_auto_format
+        let mut json_preset = imported_txt.clone();
+        json_preset.name = "JSON Auto Import".to_string();
+        let json_str = serde_json::to_string(&json_preset).expect("serialize json");
+        let imported_json = manager
+            .import_auto_format("Ignored Fallback", &json_str)
+            .expect("import auto format json");
+        assert_eq!(imported_json.name, "JSON Auto Import");
+
+        // Import TOML via import_auto_format
+        let mut toml_preset = imported_txt;
+        toml_preset.name = "TOML Auto Import".to_string();
+        let toml_str = toml::to_string(&toml_preset).expect("serialize toml");
+        let imported_toml = manager
+            .import_auto_format("Ignored Fallback", &toml_str)
+            .expect("import auto format toml");
+        assert_eq!(imported_toml.name, "TOML Auto Import");
+
+        // Search presets by query and category
+        assert_eq!(PresetCategory::ALL.len(), 5);
+        let bass_results = manager.search_presets("bass", None);
+        assert!(bass_results.len() >= 3);
+        let voice_results = manager.search_presets("", Some(PresetCategory::Voice));
+        assert!(
+            voice_results
+                .iter()
+                .all(|p| p.category == PresetCategory::Voice)
+        );
+        assert!(!voice_results.is_empty());
+        let custom_filtered = manager.search_presets("toml", Some(PresetCategory::Custom));
+        assert_eq!(custom_filtered.len(), 1);
+        assert_eq!(custom_filtered[0].name, "TOML Auto Import");
     }
 }

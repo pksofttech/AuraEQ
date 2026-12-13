@@ -7,12 +7,16 @@ use aura_audio_core::{
 };
 use aura_dsp::{
     BAND_COUNT, BAND_FREQUENCIES, DEFAULT_BAND_Q_FACTORS, DEFAULT_Q, EqParameters, FilterKind,
-    GraphicEqualizer, HPF_MAX_HZ, HPF_MIN_HZ, LPF_MAX_HZ, LPF_MIN_HZ, MAX_FREQ_HZ, MAX_GAIN_DB,
-    MAX_PREAMP_DB, MIN_FREQ_HZ, MIN_GAIN_DB, MIN_PREAMP_DB, SHELF_DEFAULT_Q, SpectrumAnalyzer,
+    GraphicEqualizer, HPF_MAX_HZ, HPF_MIN_HZ, LPF_MAX_HZ, LPF_MIN_HZ, MAX_BALANCE, MAX_FREQ_HZ,
+    MAX_GAIN_DB, MAX_PREAMP_DB, MAX_TILT_DB, MAX_TONE_DB, MIN_BALANCE, MIN_FREQ_HZ, MIN_GAIN_DB,
+    MIN_PREAMP_DB, MIN_TILT_DB, MIN_TONE_DB, SHELF_DEFAULT_Q, SpectrumAnalyzer,
     TestSignalGenerator, TestSignalKind, format_freq_label, linear_to_db,
 };
-use aura_presets::{Preset, PresetCategory, PresetManager};
-use aura_settings::{AppSettings, AppTheme, EqViewMode, Language, SettingsStore, SpectrumSource};
+use aura_presets::{Preset, PresetCategory, PresetManager, export_autoeq_txt};
+use aura_settings::{
+    AppSettings, AppTheme, EqViewMode, GraphDbRange, Language, MAX_SPECTRUM_SMOOTHING,
+    MIN_SPECTRUM_SMOOTHING, SettingsStore, SpectrumSource, SpectrumStyle, SpectrumTilt,
+};
 use egui::{
     Align, Color32, ComboBox, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Sense,
     Sides, Stroke, StrokeKind, pos2, vec2,
@@ -20,10 +24,11 @@ use egui::{
 use tracing::{debug, info, warn};
 
 use crate::fonts;
-use crate::graph::{self, GraphAction};
+use crate::graph::{self, GraphAction, GraphViewOptions};
+use crate::history::EqHistory;
 use crate::i18n::{self, Texts};
 use crate::theme::{self, ThemePalette};
-use crate::widgets::{self, PeakMeterLabels};
+use crate::widgets::{self, PeakMeterLabels, StereoMeterLevels};
 
 const DSP_SAMPLE_RATE: f32 = 48_000.0;
 const TEST_SIGNAL_FRAMES: usize = 512;
@@ -37,6 +42,19 @@ const PEAK_HOLD_DECAY_DB: f32 = 1.2;
 enum AbSlot {
     A,
     B,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportExportTab {
+    Import,
+    Export,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    AutoEqTxt,
+    Json,
+    Toml,
 }
 
 /// OS-agnostic live audio monitor tap trait keeping `aura-gui` decoupled from OS backends.
@@ -88,11 +106,20 @@ pub struct AuraEqApp {
     analyzer: SpectrumAnalyzer,
     test_signal: TestSignalGenerator,
     devices: Vec<AudioDevice>,
+    persisted_backups: Vec<ConfigBackup>,
     last_backup: Option<ConfigBackup>,
     status_message: String,
     status_is_error: bool,
     save_preset_modal_open: bool,
     new_preset_name: String,
+    import_export_modal_open: bool,
+    import_export_tab: ImportExportTab,
+    import_preset_name: String,
+    import_text: String,
+    export_format: ExportFormat,
+    backup_manager_modal_open: bool,
+    preset_search_query: String,
+    preset_category_filter: Option<PresetCategory>,
     config_preview_text: String,
     settings_dirty: bool,
     live_sync_dirty: bool,
@@ -102,6 +129,8 @@ pub struct AuraEqApp {
     last_live_sync_instant: Instant,
     meter_left_db: f32,
     meter_right_db: f32,
+    meter_rms_left_db: f32,
+    meter_rms_right_db: f32,
     meter_hold_left_db: f32,
     meter_hold_right_db: f32,
     meter_hold_left_at: Instant,
@@ -111,6 +140,7 @@ pub struct AuraEqApp {
     active_slot: AbSlot,
     slot_a: EqParameters,
     slot_b: EqParameters,
+    history: EqHistory,
 }
 
 impl AuraEqApp {
@@ -132,10 +162,11 @@ impl AuraEqApp {
         }
 
         let equalizer = GraphicEqualizer::with_params(DSP_SAMPLE_RATE, settings.eq.clone());
-        let analyzer = SpectrumAnalyzer::new();
-        let test_signal = TestSignalGenerator::new(DSP_SAMPLE_RATE, TestSignalKind::PinkNoise);
+        let mut analyzer = SpectrumAnalyzer::new();
+        analyzer.set_smoothing(settings.spectrum_smoothing);
+        let test_signal = TestSignalGenerator::new(DSP_SAMPLE_RATE, settings.test_signal_kind);
 
-        // Read-only device discovery on startup.
+        // Read-only device & persisted backup discovery on startup.
         let devices = match backend.list_devices() {
             Ok(list) => list,
             Err(err) => {
@@ -143,6 +174,8 @@ impl AuraEqApp {
                 Vec::new()
             }
         };
+        let persisted_backups = backend.list_backups().unwrap_or_default();
+        let last_backup = persisted_backups.first().cloned();
 
         let texts = i18n::texts(settings.language);
         let mut status_message = texts.status_ready.to_string();
@@ -173,11 +206,20 @@ impl AuraEqApp {
             analyzer,
             test_signal,
             devices,
-            last_backup: None,
+            persisted_backups,
+            last_backup,
             status_message,
             status_is_error,
             save_preset_modal_open: false,
             new_preset_name: String::new(),
+            import_export_modal_open: false,
+            import_export_tab: ImportExportTab::Import,
+            import_preset_name: String::new(),
+            import_text: String::new(),
+            export_format: ExportFormat::AutoEqTxt,
+            backup_manager_modal_open: false,
+            preset_search_query: String::new(),
+            preset_category_filter: None,
             config_preview_text,
             settings_dirty: false,
             live_sync_dirty: false,
@@ -187,6 +229,8 @@ impl AuraEqApp {
             last_live_sync_instant: now,
             meter_left_db: -120.0,
             meter_right_db: -120.0,
+            meter_rms_left_db: -120.0,
+            meter_rms_right_db: -120.0,
             meter_hold_left_db: -120.0,
             meter_hold_right_db: -120.0,
             meter_hold_left_at: now,
@@ -196,6 +240,7 @@ impl AuraEqApp {
             active_slot: AbSlot::A,
             slot_a: initial_eq.clone(),
             slot_b: initial_eq,
+            history: EqHistory::new(),
         }
     }
 
@@ -255,9 +300,17 @@ impl AuraEqApp {
 
     fn select_preset(&mut self, name: &str) {
         if let Some(preset) = self.preset_manager.find(name).cloned() {
+            let before = self.settings.eq.clone();
             let enabled = self.settings.eq.enabled;
             let limiter = self.settings.eq.limiter_enabled;
-            self.settings.eq = preset.to_eq_parameters(enabled, limiter);
+            let mut next_eq = preset.to_eq_parameters(enabled, limiter);
+            if self.settings.lock_master_tone {
+                next_eq.set_tone_bass(before.tone_bass_db);
+                next_eq.set_tone_treble(before.tone_treble_db);
+                next_eq.set_tone_tilt(before.tone_tilt_db);
+            }
+            self.settings.eq = next_eq;
+            self.history.record_change(before, &self.settings.eq);
             self.settings.active_preset = preset.name;
             self.sync_equalizer_from_settings();
             if self.settings.show_config_preview {
@@ -266,27 +319,64 @@ impl AuraEqApp {
         }
     }
 
+    fn set_master_tone(&mut self, bass_db: f32, treble_db: f32, tilt_db: f32) {
+        let before = self.settings.eq.clone();
+        self.settings.eq.set_tone_bass(bass_db);
+        self.settings.eq.set_tone_treble(treble_db);
+        self.settings.eq.set_tone_tilt(tilt_db);
+        self.history
+            .record_coalesced(before, &self.settings.eq, Instant::now());
+        self.sync_equalizer_from_settings();
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
+    }
+
+    fn reset_master_tone(&mut self) {
+        let before = self.settings.eq.clone();
+        self.settings.eq.reset_tone();
+        self.history.record_change(before, &self.settings.eq);
+        self.sync_equalizer_from_settings();
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
+        let msg = self.texts().status_tone_reset;
+        self.set_status(msg, false);
+    }
+
     fn apply_auto_headroom(&mut self) {
+        let before = self.settings.eq.clone();
         let recommended = self.settings.eq.recommended_headroom_preamp_db();
         self.settings.eq.set_preamp(recommended);
+        self.history.record_change(before, &self.settings.eq);
         self.settings.active_preset = self.texts().preset_custom.to_string();
         self.sync_equalizer_from_settings();
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
         let msg = self.texts().status_headroom_applied;
         self.set_status(msg, false);
     }
 
     fn reset_all_flat(&mut self) {
+        let before = self.settings.eq.clone();
         self.settings.eq.reset_flat();
+        self.history.record_change(before, &self.settings.eq);
         self.settings.active_preset = "Flat".to_string();
         self.sync_equalizer_from_settings();
         self.equalizer.reset_all();
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
         let msg = self.texts().status_reset_flat;
         self.set_status(msg, false);
     }
 
     fn reset_selected_band(&mut self) {
+        let before = self.settings.eq.clone();
         let idx = self.selected_band.min(BAND_COUNT - 1);
         self.settings.eq.reset_band(idx);
+        self.history.record_change(before, &self.settings.eq);
         self.settings.active_preset = self.texts().preset_custom.to_string();
         self.sync_equalizer_from_settings();
         if self.settings.show_config_preview {
@@ -296,10 +386,321 @@ impl AuraEqApp {
         self.set_status(msg, false);
     }
 
+    fn undo_eq(&mut self) {
+        let current = self.settings.eq.clone();
+        if let Some(prev) = self.history.undo(current) {
+            self.settings.eq = prev;
+            self.settings.active_preset = self.texts().preset_custom.to_string();
+            self.sync_equalizer_from_settings();
+            if self.settings.show_config_preview {
+                self.refresh_config_preview();
+            }
+            let msg = self.texts().status_undone;
+            self.set_status(msg, false);
+        }
+    }
+
+    fn redo_eq(&mut self) {
+        let current = self.settings.eq.clone();
+        if let Some(next) = self.history.redo(current) {
+            self.settings.eq = next;
+            self.settings.active_preset = self.texts().preset_custom.to_string();
+            self.sync_equalizer_from_settings();
+            if self.settings.show_config_preview {
+                self.refresh_config_preview();
+            }
+            let msg = self.texts().status_redone;
+            self.set_status(msg, false);
+        }
+    }
+
+    fn toggle_eq_power(&mut self) {
+        let texts = self.texts();
+        let before = self.settings.eq.clone();
+        let next_enabled = !self.settings.eq.enabled;
+        self.settings.eq.enabled = next_enabled;
+        self.history.record_change(before, &self.settings.eq);
+        self.sync_equalizer_from_settings();
+        if self.backend.status().applied {
+            if let Err(err) = self.backend.bypass(!next_enabled) {
+                self.set_status(format!("Bypass update failed: {err}"), true);
+            } else {
+                self.live_sync_dirty = false;
+                self.last_live_sync_instant = Instant::now();
+                self.set_status(
+                    if next_enabled {
+                        texts.status_active
+                    } else {
+                        texts.status_bypassed
+                    },
+                    false,
+                );
+            }
+        } else {
+            self.set_status(
+                if next_enabled {
+                    texts.status_active
+                } else {
+                    texts.status_bypassed
+                },
+                false,
+            );
+        }
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
+    }
+
+    fn select_device(&mut self, next_device: Option<String>) {
+        let texts = self.texts();
+        self.settings.selected_device_id = next_device;
+        self.settings_dirty = true;
+
+        if self.settings.auto_switch_device_profile
+            && let Some(dev_id) = self.settings.selected_device_id.clone()
+            && let Some(pinned) = self
+                .settings
+                .profile_for_device(&dev_id)
+                .map(str::to_string)
+            && self.preset_manager.find(&pinned).is_some()
+        {
+            self.select_preset(&pinned);
+            self.set_status(
+                format!("{}: {pinned}", texts.status_profile_auto_switched),
+                false,
+            );
+        }
+
+        if self.settings.spectrum_source == SpectrumSource::LiveMonitor {
+            let target = self.settings.selected_device_id.as_deref();
+            if let Err(err) = self.monitor.start(target) {
+                self.set_status(format!("{}: {err}", texts.status_monitor_unavailable), true);
+            }
+        }
+        if self.settings.show_config_preview {
+            self.refresh_config_preview();
+        }
+    }
+
+    fn pin_current_preset_to_device(&mut self, device_id: &str) {
+        let preset_name = self.settings.active_preset.clone();
+        if self.preset_manager.find(&preset_name).is_some() {
+            self.settings.bind_device_profile(device_id, &preset_name);
+            self.settings_dirty = true;
+            let msg = format!("{} ({preset_name})", self.texts().status_device_pinned);
+            self.set_status(msg, false);
+        }
+    }
+
+    fn unpin_device_profile(&mut self, device_id: &str) {
+        if self.settings.unbind_device_profile(device_id) {
+            self.settings_dirty = true;
+            let msg = self.texts().status_device_unpinned;
+            self.set_status(msg, false);
+        }
+    }
+
+    fn refresh_persisted_backups(&mut self) {
+        match self.backend.list_backups() {
+            Ok(list) => {
+                self.persisted_backups = list;
+                if self.last_backup.is_none() {
+                    self.last_backup = self.persisted_backups.first().cloned();
+                }
+            }
+            Err(err) => {
+                debug!(error = %err, "failed to refresh persisted backup list");
+            }
+        }
+    }
+
+    fn open_import_export_modal(&mut self, tab: ImportExportTab) {
+        self.import_export_tab = tab;
+        self.import_export_modal_open = true;
+    }
+
+    fn import_preset_from_text(&mut self) -> bool {
+        let texts = self.texts();
+        let fallback_name = if self.import_preset_name.trim().is_empty() {
+            "Imported AutoEQ".to_string()
+        } else {
+            self.import_preset_name.trim().to_string()
+        };
+
+        match self
+            .preset_manager
+            .import_auto_format(&fallback_name, &self.import_text)
+        {
+            Ok(imported) => {
+                let before = self.settings.eq.clone();
+                let enabled = self.settings.eq.enabled;
+                let limiter = self.settings.eq.limiter_enabled;
+                let mut next_eq = imported.to_eq_parameters(enabled, limiter);
+                if self.settings.lock_master_tone {
+                    next_eq.set_tone_bass(before.tone_bass_db);
+                    next_eq.set_tone_treble(before.tone_treble_db);
+                    next_eq.set_tone_tilt(before.tone_tilt_db);
+                }
+                self.settings.eq = next_eq;
+                self.history.record_change(before, &self.settings.eq);
+                self.settings.active_preset = imported.name.clone();
+                self.sync_equalizer_from_settings();
+                if self.settings.show_config_preview {
+                    self.refresh_config_preview();
+                }
+                self.set_status(
+                    format!("{} ({})", texts.status_preset_imported, imported.name),
+                    false,
+                );
+                true
+            }
+            Err(err) => {
+                self.set_status(format!("Import failed: {err}"), true);
+                false
+            }
+        }
+    }
+
+    fn build_export_text(&self) -> String {
+        let preset = Preset::from_eq_parameters(
+            &self.settings.active_preset,
+            PresetCategory::Custom,
+            "Exported from AuraEQ",
+            &self.settings.eq,
+        );
+        match self.export_format {
+            ExportFormat::AutoEqTxt => export_autoeq_txt(&preset),
+            ExportFormat::Json => preset.to_json_pretty().unwrap_or_default(),
+            ExportFormat::Toml => preset.to_toml_pretty().unwrap_or_default(),
+        }
+    }
+
+    fn any_modal_open(&self) -> bool {
+        self.save_preset_modal_open
+            || self.import_export_modal_open
+            || self.backup_manager_modal_open
+            || self.settings.show_config_preview
+    }
+
+    fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() || self.any_modal_open() {
+            return;
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Shortcut {
+            Undo,
+            Redo,
+            OpenSave,
+            OpenImport,
+            TogglePower,
+            SwitchSlot(AbSlot),
+            SelectBand(usize),
+            NudgeGain(f32),
+        }
+
+        let triggered = ctx.input(|input| {
+            let cmd = input.modifiers.command || input.modifiers.ctrl;
+            let shift = input.modifiers.shift;
+            let alt = input.modifiers.alt;
+
+            if cmd && !alt && input.key_pressed(egui::Key::Z) {
+                return Some(if shift {
+                    Shortcut::Redo
+                } else {
+                    Shortcut::Undo
+                });
+            }
+            if cmd && !alt && input.key_pressed(egui::Key::Y) {
+                return Some(Shortcut::Redo);
+            }
+            if cmd && !alt && input.key_pressed(egui::Key::S) {
+                return Some(Shortcut::OpenSave);
+            }
+            if cmd && !alt && input.key_pressed(egui::Key::I) {
+                return Some(Shortcut::OpenImport);
+            }
+
+            if cmd || alt {
+                return None;
+            }
+
+            if input.key_pressed(egui::Key::Space) {
+                return Some(Shortcut::TogglePower);
+            }
+            if !shift && input.key_pressed(egui::Key::A) {
+                return Some(Shortcut::SwitchSlot(AbSlot::A));
+            }
+            if !shift && input.key_pressed(egui::Key::B) {
+                return Some(Shortcut::SwitchSlot(AbSlot::B));
+            }
+
+            let num_keys = [
+                (egui::Key::Num1, 0),
+                (egui::Key::Num2, 1),
+                (egui::Key::Num3, 2),
+                (egui::Key::Num4, 3),
+                (egui::Key::Num5, 4),
+                (egui::Key::Num6, 5),
+                (egui::Key::Num7, 6),
+                (egui::Key::Num8, 7),
+                (egui::Key::Num9, 8),
+                (egui::Key::Num0, 9),
+            ];
+            for (key, band) in num_keys {
+                if !shift && input.key_pressed(key) {
+                    return Some(Shortcut::SelectBand(band));
+                }
+            }
+
+            if input.key_pressed(egui::Key::ArrowUp) {
+                return Some(Shortcut::NudgeGain(if shift { 0.1 } else { 0.5 }));
+            }
+            if input.key_pressed(egui::Key::ArrowDown) {
+                return Some(Shortcut::NudgeGain(if shift { -0.1 } else { -0.5 }));
+            }
+
+            None
+        });
+
+        let Some(shortcut) = triggered else {
+            return;
+        };
+
+        match shortcut {
+            Shortcut::Undo => self.undo_eq(),
+            Shortcut::Redo => self.redo_eq(),
+            Shortcut::OpenSave => {
+                self.new_preset_name.clear();
+                self.save_preset_modal_open = true;
+            }
+            Shortcut::OpenImport => self.open_import_export_modal(ImportExportTab::Import),
+            Shortcut::TogglePower => self.toggle_eq_power(),
+            Shortcut::SwitchSlot(slot) => self.switch_ab_slot(slot),
+            Shortcut::SelectBand(band) => self.selected_band = band.min(BAND_COUNT - 1),
+            Shortcut::NudgeGain(delta) => {
+                let idx = self.selected_band.min(BAND_COUNT - 1);
+                if self.settings.eq.filter_kinds[idx].uses_gain() {
+                    let before = self.settings.eq.clone();
+                    let next = ((self.settings.eq.gains_db[idx] + delta) * 10.0).round() / 10.0;
+                    self.settings.eq.set_band_gain(idx, next);
+                    self.history
+                        .record_coalesced(before, &self.settings.eq, Instant::now());
+                    self.settings.active_preset = self.texts().preset_custom.to_string();
+                    self.sync_equalizer_from_settings();
+                    if self.settings.show_config_preview {
+                        self.refresh_config_preview();
+                    }
+                }
+            }
+        }
+    }
+
     fn switch_ab_slot(&mut self, next: AbSlot) {
         if self.active_slot == next {
             return;
         }
+        let before = self.settings.eq.clone();
         match self.active_slot {
             AbSlot::A => self.slot_a = self.settings.eq.clone(),
             AbSlot::B => self.slot_b = self.settings.eq.clone(),
@@ -309,6 +710,7 @@ impl AuraEqApp {
             AbSlot::A => self.slot_a.clone(),
             AbSlot::B => self.slot_b.clone(),
         };
+        self.history.record_change(before, &self.settings.eq);
         self.sync_equalizer_from_settings();
         if self.settings.show_config_preview {
             self.refresh_config_preview();
@@ -342,6 +744,8 @@ impl AuraEqApp {
         self.analyzer.reset();
         self.meter_left_db = -120.0;
         self.meter_right_db = -120.0;
+        self.meter_rms_left_db = -120.0;
+        self.meter_rms_right_db = -120.0;
         self.meter_hold_left_db = -120.0;
         self.meter_hold_right_db = -120.0;
         self.meter_clipped = false;
@@ -380,6 +784,7 @@ impl AuraEqApp {
             Ok(backup) => {
                 info!(backup_id = %backup.id, "applied AuraEQ settings to system backend");
                 self.last_backup = Some(backup);
+                self.refresh_persisted_backups();
                 self.live_sync_dirty = false;
                 self.last_live_sync_instant = Instant::now();
 
@@ -418,14 +823,8 @@ impl AuraEqApp {
         }
     }
 
-    fn restore_system_backup(&mut self) {
-        let Some(backup) = self.last_backup.clone() else {
-            let msg = self.texts().status_no_backup;
-            self.set_status(msg, true);
-            return;
-        };
-
-        match self.backend.restore_system_config(&backup) {
+    fn restore_specific_backup(&mut self, backup: &ConfigBackup) -> bool {
+        match self.backend.restore_system_config(backup) {
             Ok(()) => {
                 info!(backup_id = %backup.id, "restored system audio config from backup");
                 self.live_sync_dirty = false;
@@ -437,11 +836,22 @@ impl AuraEqApp {
                 }
                 let msg = self.texts().status_restored;
                 self.set_status(msg, false);
+                true
             }
             Err(err) => {
                 self.set_status(format!("Restore failed: {err}"), true);
+                false
             }
         }
+    }
+
+    fn restore_system_backup(&mut self) {
+        let Some(backup) = self.last_backup.clone() else {
+            let msg = self.texts().status_no_backup;
+            self.set_status(msg, true);
+            return;
+        };
+        let _ = self.restore_specific_backup(&backup);
     }
 
     fn update_meter_peak_hold(&mut self) {
@@ -469,6 +879,8 @@ impl AuraEqApp {
                 // Idle cleanly without continuous repaints; let peak meters decay to silence.
                 self.meter_left_db = -120.0;
                 self.meter_right_db = -120.0;
+                self.meter_rms_left_db = -120.0;
+                self.meter_rms_right_db = -120.0;
                 self.meter_hold_left_db = -120.0;
                 self.meter_hold_right_db = -120.0;
                 self.meter_clipped = false;
@@ -482,25 +894,40 @@ impl AuraEqApp {
                     if !frames.is_empty() {
                         let mut peak_l = 0.0_f32;
                         let mut peak_r = 0.0_f32;
+                        let mut sum_sq_l = 0.0_f64;
+                        let mut sum_sq_r = 0.0_f64;
                         self.mono_scratch.clear();
                         for frame in frames {
-                            peak_l = peak_l.max(frame[0].abs());
-                            peak_r = peak_r.max(frame[1].abs());
-                            self.mono_scratch.push(0.5 * (frame[0] + frame[1]));
+                            let l = if frame[0].is_finite() { frame[0] } else { 0.0 };
+                            let r = if frame[1].is_finite() { frame[1] } else { 0.0 };
+                            peak_l = peak_l.max(l.abs());
+                            peak_r = peak_r.max(r.abs());
+                            sum_sq_l += f64::from(l) * f64::from(l);
+                            sum_sq_r += f64::from(r) * f64::from(r);
+                            self.mono_scratch.push(0.5 * (l + r));
                         }
+                        let frame_count = frames.len() as f64;
+                        let rms_l = (sum_sq_l / frame_count).sqrt() as f32;
+                        let rms_r = (sum_sq_r / frame_count).sqrt() as f32;
                         self.meter_left_db = linear_to_db(peak_l);
                         self.meter_right_db = linear_to_db(peak_r);
+                        self.meter_rms_left_db = linear_to_db(rms_l);
+                        self.meter_rms_right_db = linear_to_db(rms_r);
                         self.meter_clipped = peak_l >= 0.995 || peak_r >= 0.995;
 
                         self.analyzer.push_samples(&self.mono_scratch);
                     } else {
                         self.meter_left_db = (self.meter_left_db - 2.5).max(-120.0);
                         self.meter_right_db = (self.meter_right_db - 2.5).max(-120.0);
+                        self.meter_rms_left_db = (self.meter_rms_left_db - 2.5).max(-120.0);
+                        self.meter_rms_right_db = (self.meter_rms_right_db - 2.5).max(-120.0);
                         self.meter_clipped = false;
                     }
                 } else {
                     self.meter_left_db = (self.meter_left_db - 2.5).max(-120.0);
                     self.meter_right_db = (self.meter_right_db - 2.5).max(-120.0);
+                    self.meter_rms_left_db = (self.meter_rms_left_db - 2.5).max(-120.0);
+                    self.meter_rms_right_db = (self.meter_rms_right_db - 2.5).max(-120.0);
                     self.meter_clipped = false;
                 }
 
@@ -527,6 +954,8 @@ impl AuraEqApp {
                 let snapshot = self.equalizer.meter_snapshot();
                 self.meter_left_db = snapshot.peak_left_db;
                 self.meter_right_db = snapshot.peak_right_db;
+                self.meter_rms_left_db = snapshot.rms_left_db;
+                self.meter_rms_right_db = snapshot.rms_right_db;
                 self.meter_clipped = snapshot.clipped;
                 self.update_meter_peak_hold();
 
@@ -597,18 +1026,25 @@ impl AuraEqApp {
                 .unwrap_or_else(|| sel_id.clone()),
         };
 
-        let all_presets = self.preset_manager.all_presets();
         let can_delete_active = self
             .preset_manager
             .find(&self.settings.active_preset)
             .is_some_and(|p| !p.builtin);
+        let active_preset_exists = self
+            .preset_manager
+            .find(&self.settings.active_preset)
+            .is_some();
 
         let mut eq_enabled = self.settings.eq.enabled;
         let mut power_toggled = false;
         let mut next_device = self.settings.selected_device_id.clone();
         let mut device_changed = false;
+        let mut next_auto_switch = self.settings.auto_switch_device_profile;
+        let mut pin_device_id: Option<String> = None;
+        let mut unpin_device_id: Option<String> = None;
         let mut refresh_clicked = false;
         let mut chosen_preset: Option<String> = None;
+        let mut open_import_export = false;
         let mut save_clicked = false;
         let mut delete_clicked = false;
         let mut next_theme = self.settings.theme;
@@ -679,16 +1115,46 @@ impl AuraEqApp {
                                 {
                                     continue;
                                 }
-                                let label = if dev.is_default {
+                                let mut label = if dev.is_default {
                                     format!("{} {}", dev.name, texts.device_default_badge)
                                 } else {
                                     dev.name.clone()
                                 };
+                                if let Some(pinned) = self.settings.profile_for_device(&dev.id) {
+                                    label.push_str(&format!("  [{pinned}]"));
+                                }
                                 let is_selected = next_device.as_deref() == Some(dev.id.as_str());
                                 if ui.selectable_label(is_selected, label).clicked() {
                                     next_device = Some(dev.id.clone());
                                     device_changed = true;
                                 }
+                            }
+
+                            ui.separator();
+                            ui.checkbox(&mut next_auto_switch, texts.device_auto_switch);
+
+                            if let Some(ref current_dev_id) = self.settings.selected_device_id {
+                                let existing_pin = self.settings.profile_for_device(current_dev_id);
+                                ui.horizontal(|ui| {
+                                    let pin_label = format!(
+                                        "{}: \"{}\"",
+                                        texts.device_pin_preset, self.settings.active_preset
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            active_preset_exists,
+                                            egui::Button::new(pin_label),
+                                        )
+                                        .clicked()
+                                    {
+                                        pin_device_id = Some(current_dev_id.clone());
+                                    }
+                                    if existing_pin.is_some()
+                                        && ui.button(texts.device_unpin_preset).clicked()
+                                    {
+                                        unpin_device_id = Some(current_dev_id.clone());
+                                    }
+                                });
                             }
                         });
 
@@ -713,14 +1179,68 @@ impl AuraEqApp {
                         .width(120.0)
                         .selected_text(&self.settings.active_preset)
                         .show_ui(ui, |ui| {
-                            for preset in &all_presets {
-                                let is_selected = self
-                                    .settings
-                                    .active_preset
-                                    .eq_ignore_ascii_case(&preset.name);
-                                if ui.selectable_label(is_selected, &preset.name).clicked() {
-                                    chosen_preset = Some(preset.name.clone());
+                            ui.set_min_width(250.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.preset_search_query)
+                                    .hint_text(texts.preset_search_hint)
+                                    .desired_width(240.0),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if ui
+                                    .selectable_label(
+                                        self.preset_category_filter.is_none(),
+                                        texts.category_all,
+                                    )
+                                    .clicked()
+                                {
+                                    self.preset_category_filter = None;
                                 }
+                                for cat in PresetCategory::ALL {
+                                    if ui
+                                        .selectable_label(
+                                            self.preset_category_filter == Some(cat),
+                                            category_label(cat, &texts),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.preset_category_filter = Some(cat);
+                                    }
+                                }
+                            });
+                            ui.separator();
+
+                            let filtered = self.preset_manager.search_presets(
+                                &self.preset_search_query,
+                                self.preset_category_filter,
+                            );
+                            if filtered.is_empty() {
+                                ui.label(
+                                    RichText::new(texts.no_presets_match)
+                                        .size(11.0)
+                                        .color(palette.text_muted),
+                                );
+                            } else {
+                                ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                    for preset in &filtered {
+                                        let is_selected = self
+                                            .settings
+                                            .active_preset
+                                            .eq_ignore_ascii_case(&preset.name);
+                                        if ui
+                                            .selectable_label(is_selected, &preset.name)
+                                            .on_hover_text(&preset.description)
+                                            .clicked()
+                                        {
+                                            chosen_preset = Some(preset.name.clone());
+                                        }
+                                    }
+                                });
+                            }
+
+                            ui.separator();
+                            if ui.button(texts.import_export_btn).clicked() {
+                                open_import_export = true;
                             }
                         });
 
@@ -778,47 +1298,24 @@ impl AuraEqApp {
             );
 
         if power_toggled {
-            self.settings.eq.enabled = eq_enabled;
-            self.sync_equalizer_from_settings();
-            if self.backend.status().applied {
-                if let Err(err) = self.backend.bypass(!eq_enabled) {
-                    self.set_status(format!("Bypass update failed: {err}"), true);
-                } else {
-                    self.live_sync_dirty = false;
-                    self.last_live_sync_instant = Instant::now();
-                    self.set_status(
-                        if eq_enabled {
-                            texts.status_active
-                        } else {
-                            texts.status_bypassed
-                        },
-                        false,
-                    );
-                }
-            } else {
-                self.set_status(
-                    if eq_enabled {
-                        texts.status_active
-                    } else {
-                        texts.status_bypassed
-                    },
-                    false,
-                );
-            }
+            self.toggle_eq_power();
+        }
+
+        if next_auto_switch != self.settings.auto_switch_device_profile {
+            self.settings.auto_switch_device_profile = next_auto_switch;
+            self.settings_dirty = true;
+        }
+
+        if let Some(dev_id) = pin_device_id {
+            self.pin_current_preset_to_device(&dev_id);
+        }
+
+        if let Some(dev_id) = unpin_device_id {
+            self.unpin_device_profile(&dev_id);
         }
 
         if device_changed {
-            self.settings.selected_device_id = next_device;
-            self.settings_dirty = true;
-            if self.settings.spectrum_source == SpectrumSource::LiveMonitor {
-                let target = self.settings.selected_device_id.as_deref();
-                if let Err(err) = self.monitor.start(target) {
-                    self.set_status(format!("{}: {err}", texts.status_monitor_unavailable), true);
-                }
-            }
-            if self.settings.show_config_preview {
-                self.refresh_config_preview();
-            }
+            self.select_device(next_device);
         }
 
         if refresh_clicked {
@@ -827,6 +1324,10 @@ impl AuraEqApp {
 
         if let Some(name) = chosen_preset {
             self.select_preset(&name);
+        }
+
+        if open_import_export {
+            self.open_import_export_modal(ImportExportTab::Import);
         }
 
         if save_clicked {
@@ -934,11 +1435,13 @@ impl AuraEqApp {
         let palette = self.palette;
         let backend_status = self.backend.status();
         let has_backup = self.last_backup.is_some();
+        let backup_count = self.persisted_backups.len();
         let can_restore = has_backup || backend_status.applied;
 
         let mut apply_clicked = false;
         let mut restore_clicked = false;
         let mut preview_clicked = false;
+        let mut backup_badge_clicked = false;
 
         Sides::new()
             .shrink_left()
@@ -1003,13 +1506,29 @@ impl AuraEqApp {
 
                     ui.separator();
 
-                    // Backup badge
-                    let (backup_label, backup_color) = if has_backup {
-                        (texts.backup_ready, palette.primary)
+                    // Clickable Backup badge -> opens Backup Manager modal
+                    let (backup_label, backup_color) = if backup_count > 0 {
+                        (
+                            format!("{} ({backup_count})", texts.backup_ready),
+                            palette.primary,
+                        )
+                    } else if has_backup {
+                        (texts.backup_ready.to_string(), palette.primary)
                     } else {
-                        (texts.backup_none, palette.text_muted)
+                        (texts.backup_none.to_string(), palette.text_muted)
                     };
-                    ui.label(RichText::new(backup_label).size(11.0).color(backup_color));
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(backup_label).size(11.0).color(backup_color),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text(texts.backup_manager_tooltip)
+                        .clicked()
+                    {
+                        backup_badge_clicked = true;
+                    }
 
                     ui.separator();
 
@@ -1083,13 +1602,17 @@ impl AuraEqApp {
             self.refresh_config_preview();
             self.settings.show_config_preview = true;
         }
+        if backup_badge_clicked {
+            self.refresh_persisted_backups();
+            self.backup_manager_modal_open = true;
+        }
     }
 
     fn render_central_content(&mut self, ui: &mut egui::Ui) {
         let texts = self.texts();
         let palette = self.palette;
         let total_height = ui.available_height().max(360.0);
-        let graph_card_height = (total_height * 0.37).clamp(152.0, 285.0);
+        let graph_card_height = (total_height * 0.39).clamp(160.0, 305.0);
 
         // 1. Top Card: Frequency Response & Real-Time FFT Spectrum
         ui.allocate_ui_with_layout(
@@ -1099,74 +1622,366 @@ impl AuraEqApp {
                 theme::panel_frame_with(&palette).show(ui, |ui| {
                     ui.set_min_size(vec2(ui.available_width(), graph_card_height - 22.0));
 
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(texts.graph_title)
-                                .size(13.0)
-                                .strong()
-                                .color(palette.text_primary),
+                    let mut auto_headroom_clicked = false;
+                    let mut limiter_on = self.settings.eq.limiter_enabled;
+                    let mut range_toggled = false;
+                    let mut next_source = self.settings.spectrum_source;
+                    let mut next_style = self.settings.spectrum_style;
+                    let mut next_tilt = self.settings.spectrum_tilt;
+                    let mut next_smoothing = self.settings.spectrum_smoothing;
+                    let mut next_peak_hold = self.settings.spectrum_peak_hold;
+                    let mut next_freq_zones = self.settings.show_freq_zones;
+                    let mut next_test_signal = self.settings.test_signal_kind;
+                    let current_range = self.settings.graph_db_range;
+
+                    Sides::new()
+                        .shrink_left()
+                        .truncate()
+                        .height(24.0)
+                        .spacing(8.0)
+                        .show(
+                            ui,
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(texts.graph_title)
+                                            .size(13.0)
+                                            .strong()
+                                            .color(palette.text_primary),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                            |ui| {
+                                // Sides right closure lays out right-to-left, rendering visually
+                                // left-to-right as:
+                                // [Off][Live][Test] | [±15 dB] [Style] | [Limiter] [Auto Headroom]
+                                ui.spacing_mut().item_spacing.x = 4.0;
+
+                                // 1. Auto Headroom button
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(texts.auto_headroom).size(11.0),
+                                        )
+                                        .min_size(vec2(0.0, 21.0)),
+                                    )
+                                    .on_hover_text(texts.auto_headroom_tooltip)
+                                    .clicked()
+                                {
+                                    auto_headroom_clicked = true;
+                                }
+
+                                // 2. Compact Limiter pill toggle
+                                if pill_toggle_button(
+                                    ui,
+                                    texts.limiter_short,
+                                    limiter_on,
+                                    palette.primary,
+                                    vec2(0.0, 21.0),
+                                    &palette,
+                                )
+                                .on_hover_text(texts.limiter_tooltip)
+                                .clicked()
+                                {
+                                    limiter_on = !limiter_on;
+                                }
+
+                                ui.separator();
+
+                                // 3. Graph Style & RTA Options popover
+                                let popup_id = ui.make_persistent_id("aura_graph_options_popup");
+                                let popup_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+                                let options_resp = pill_toggle_button(
+                                    ui,
+                                    texts.graph_options_btn,
+                                    popup_open,
+                                    palette.secondary,
+                                    vec2(0.0, 21.0),
+                                    &palette,
+                                )
+                                .on_hover_text(texts.graph_options_tooltip);
+
+                                egui::Popup::menu(&options_resp)
+                                    .id(popup_id)
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .gap(4.0)
+                                    .show(|ui| {
+                                        ui.set_min_width(248.0);
+                                        ui.spacing_mut().item_spacing = vec2(5.0, 6.0);
+
+                                        ui.label(
+                                            RichText::new(texts.style_label)
+                                                .size(11.0)
+                                                .strong()
+                                                .color(palette.text_muted),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for style in SpectrumStyle::ALL {
+                                                if pill_toggle_button(
+                                                    ui,
+                                                    spectrum_style_label(style, &texts),
+                                                    next_style == style,
+                                                    palette.secondary,
+                                                    vec2(0.0, 22.0),
+                                                    &palette,
+                                                )
+                                                .clicked()
+                                                {
+                                                    next_style = style;
+                                                }
+                                            }
+                                        });
+
+                                        ui.separator();
+
+                                        ui.label(
+                                            RichText::new(texts.tilt_label)
+                                                .size(11.0)
+                                                .strong()
+                                                .color(palette.text_muted),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for tilt in SpectrumTilt::ALL {
+                                                if pill_toggle_button(
+                                                    ui,
+                                                    spectrum_tilt_label(tilt, &texts),
+                                                    next_tilt == tilt,
+                                                    palette.primary,
+                                                    vec2(0.0, 22.0),
+                                                    &palette,
+                                                )
+                                                .clicked()
+                                                {
+                                                    next_tilt = tilt;
+                                                }
+                                            }
+                                        });
+
+                                        ui.separator();
+
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(texts.smoothing_label)
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(palette.text_muted),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{next_smoothing:.2}"
+                                                        ))
+                                                        .size(10.5)
+                                                        .monospace()
+                                                        .color(palette.primary),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for (label, preset_val) in [
+                                                (texts.smoothing_fast, 0.35_f32),
+                                                (texts.smoothing_normal, 0.65_f32),
+                                                (texts.smoothing_smooth, 0.85_f32),
+                                            ] {
+                                                let active =
+                                                    (next_smoothing - preset_val).abs() < 0.03;
+                                                if pill_toggle_button(
+                                                    ui,
+                                                    label,
+                                                    active,
+                                                    palette.primary,
+                                                    vec2(0.0, 21.0),
+                                                    &palette,
+                                                )
+                                                .clicked()
+                                                {
+                                                    next_smoothing = preset_val;
+                                                }
+                                            }
+                                        });
+                                        ui.spacing_mut().slider_width = 232.0;
+                                        ui.add(
+                                            egui::Slider::new(
+                                                &mut next_smoothing,
+                                                MIN_SPECTRUM_SMOOTHING..=MAX_SPECTRUM_SMOOTHING,
+                                            )
+                                            .show_value(false)
+                                            .step_by(0.01),
+                                        );
+
+                                        ui.separator();
+
+                                        ui.checkbox(&mut next_peak_hold, texts.peak_hold_label)
+                                            .on_hover_text(texts.peak_hold_tooltip);
+                                        ui.checkbox(&mut next_freq_zones, texts.freq_zones_label);
+
+                                        ui.separator();
+
+                                        ui.label(
+                                            RichText::new(texts.test_signal_label)
+                                                .size(11.0)
+                                                .strong()
+                                                .color(palette.text_muted),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for kind in TestSignalKind::ALL {
+                                                if pill_toggle_button(
+                                                    ui,
+                                                    signal_kind_label(kind, &texts),
+                                                    next_test_signal == kind,
+                                                    palette.secondary,
+                                                    vec2(0.0, 21.0),
+                                                    &palette,
+                                                )
+                                                .clicked()
+                                                {
+                                                    next_test_signal = kind;
+                                                }
+                                            }
+                                        });
+                                    });
+
+                                // 4. Graph dB scale toggle (±15 dB standard / ±6 dB precision)
+                                let range_label = match current_range {
+                                    GraphDbRange::Standard15 => texts.graph_range_15,
+                                    GraphDbRange::Precision6 => texts.graph_range_6,
+                                };
+                                if pill_toggle_button(
+                                    ui,
+                                    range_label,
+                                    current_range == GraphDbRange::Precision6,
+                                    palette.primary,
+                                    vec2(46.0, 21.0),
+                                    &palette,
+                                )
+                                .on_hover_text(texts.graph_range_tooltip)
+                                .clicked()
+                                {
+                                    range_toggled = true;
+                                }
+
+                                ui.separator();
+
+                                // 5. Compact segmented Spectrum Source pills: [Off] [Live] [Test]
+                                let modes = [
+                                    (
+                                        SpectrumSource::DspTestSignal,
+                                        texts.spectrum_test_short,
+                                        texts.spectrum_test_tooltip,
+                                        palette.secondary,
+                                    ),
+                                    (
+                                        SpectrumSource::LiveMonitor,
+                                        texts.spectrum_live_short,
+                                        texts.spectrum_live_tooltip,
+                                        palette.primary,
+                                    ),
+                                    (
+                                        SpectrumSource::Off,
+                                        texts.spectrum_off,
+                                        texts.spectrum_off_tooltip,
+                                        palette.text_muted,
+                                    ),
+                                ];
+                                for (mode, label, tooltip, accent) in modes {
+                                    let active = next_source == mode;
+                                    if pill_toggle_button(
+                                        ui,
+                                        label,
+                                        active,
+                                        accent,
+                                        vec2(0.0, 21.0),
+                                        &palette,
+                                    )
+                                    .on_hover_text(tooltip)
+                                    .clicked()
+                                    {
+                                        next_source = mode;
+                                    }
+                                }
+                            },
                         );
 
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            // Auto Headroom button
-                            if ui
-                                .button(texts.auto_headroom)
-                                .on_hover_text(texts.auto_headroom_tooltip)
-                                .clicked()
-                            {
-                                self.apply_auto_headroom();
-                            }
+                    if auto_headroom_clicked {
+                        self.apply_auto_headroom();
+                    }
+                    if limiter_on != self.settings.eq.limiter_enabled {
+                        let before = self.settings.eq.clone();
+                        self.settings.eq.limiter_enabled = limiter_on;
+                        self.history.record_change(before, &self.settings.eq);
+                        self.sync_equalizer_from_settings();
+                    }
+                    if range_toggled {
+                        self.settings.graph_db_range = match self.settings.graph_db_range {
+                            GraphDbRange::Standard15 => GraphDbRange::Precision6,
+                            GraphDbRange::Precision6 => GraphDbRange::Standard15,
+                        };
+                        self.settings_dirty = true;
+                    }
+                    if next_source != self.settings.spectrum_source {
+                        self.set_spectrum_source(next_source);
+                    }
+                    if next_style != self.settings.spectrum_style {
+                        self.settings.spectrum_style = next_style;
+                        self.settings_dirty = true;
+                    }
+                    if next_tilt != self.settings.spectrum_tilt {
+                        self.settings.spectrum_tilt = next_tilt;
+                        self.settings_dirty = true;
+                    }
+                    let clamped_smoothing =
+                        next_smoothing.clamp(MIN_SPECTRUM_SMOOTHING, MAX_SPECTRUM_SMOOTHING);
+                    if (clamped_smoothing - self.settings.spectrum_smoothing).abs() > 1e-4 {
+                        self.settings.spectrum_smoothing = clamped_smoothing;
+                        self.analyzer.set_smoothing(clamped_smoothing);
+                        self.settings_dirty = true;
+                    }
+                    if next_peak_hold != self.settings.spectrum_peak_hold {
+                        self.settings.spectrum_peak_hold = next_peak_hold;
+                        if !next_peak_hold {
+                            self.analyzer.reset_peak_hold();
+                        }
+                        self.settings_dirty = true;
+                    }
+                    if next_freq_zones != self.settings.show_freq_zones {
+                        self.settings.show_freq_zones = next_freq_zones;
+                        self.settings_dirty = true;
+                    }
+                    if next_test_signal != self.settings.test_signal_kind {
+                        self.settings.test_signal_kind = next_test_signal;
+                        self.test_signal.set_kind(next_test_signal);
+                        self.analyzer.reset_peak_hold();
+                        self.settings_dirty = true;
+                    }
 
-                            // Limiter toggle
-                            let mut limiter_on = self.settings.eq.limiter_enabled;
-                            if ui
-                                .checkbox(&mut limiter_on, texts.limiter_label)
-                                .on_hover_text(texts.limiter_tooltip)
-                                .changed()
-                            {
-                                self.settings.eq.limiter_enabled = limiter_on;
-                                self.sync_equalizer_from_settings();
-                            }
-
-                            ui.separator();
-
-                            // Spectrum source mode selector
-                            let mut next_source = self.settings.spectrum_source;
-                            let modes = [
-                                (SpectrumSource::DspTestSignal, texts.spectrum_test_signal),
-                                (SpectrumSource::LiveMonitor, texts.spectrum_live),
-                                (SpectrumSource::Off, texts.spectrum_off),
-                            ];
-                            for (mode, label) in modes {
-                                let selected = self.settings.spectrum_source == mode;
-                                if ui.selectable_label(selected, label).clicked() {
-                                    next_source = mode;
-                                }
-                            }
-                            ui.label(
-                                RichText::new(format!("{}:", texts.spectrum_label))
-                                    .size(11.5)
-                                    .color(palette.text_muted),
-                            );
-
-                            if next_source != self.settings.spectrum_source {
-                                self.set_spectrum_source(next_source);
-                            }
-                        });
-                    });
-
-                    ui.add_space(6.0);
+                    ui.add_space(5.0);
 
                     let parametric_mode = self.settings.eq_view_mode == EqViewMode::Parametric;
                     let graph_action = graph::frequency_response_graph(
                         ui,
                         &self.equalizer,
-                        self.analyzer.bands_db(),
-                        self.analyzer.band_frequencies(),
-                        self.settings.spectrum_source,
-                        self.selected_band,
-                        parametric_mode,
-                        self.settings.eq.enabled,
+                        GraphViewOptions {
+                            spectrum_bands: self.analyzer.bands_db(),
+                            spectrum_peak_hold: self.analyzer.peak_hold_db(),
+                            spectrum_freqs: self.analyzer.band_frequencies(),
+                            spectrum_source: self.settings.spectrum_source,
+                            spectrum_style: self.settings.spectrum_style,
+                            spectrum_tilt: self.settings.spectrum_tilt,
+                            show_peak_hold: self.settings.spectrum_peak_hold,
+                            show_freq_zones: self.settings.show_freq_zones,
+                            db_range: self.settings.graph_db_range,
+                            selected_band: self.selected_band,
+                            parametric_mode,
+                            enabled: self.settings.eq.enabled,
+                        },
                         &texts,
                         &palette,
                     );
@@ -1193,8 +2008,8 @@ impl AuraEqApp {
                 |ui| {
                     theme::panel_frame_with(&palette).show(ui, |ui| {
                         ui.set_min_size(vec2(left_width - 26.0, bottom_height - 22.0));
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.spacing_mut().interact_size.y = 20.0;
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.spacing_mut().interact_size.y = 19.0;
 
                         ui.label(
                             RichText::new(texts.preamp_section)
@@ -1208,7 +2023,8 @@ impl AuraEqApp {
                         let mut hpf_freq = self.settings.eq.hpf_freq_hz;
                         let mut lpf_enabled = self.settings.eq.lpf_enabled;
                         let mut lpf_freq = self.settings.eq.lpf_freq_hz;
-                        let mut filter_strip_changed = false;
+                        let mut filter_toggle_changed = false;
+                        let mut filter_freq_changed = false;
 
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1224,7 +2040,7 @@ impl AuraEqApp {
                             .clicked()
                             {
                                 hpf_enabled = !hpf_enabled;
-                                filter_strip_changed = true;
+                                filter_toggle_changed = true;
                             }
                             let drag_w = ui.available_width().max(64.0);
                             if ui
@@ -1239,7 +2055,7 @@ impl AuraEqApp {
                                 .on_hover_text(texts.hpf_tooltip)
                                 .changed()
                             {
-                                filter_strip_changed = true;
+                                filter_freq_changed = true;
                             }
                         });
 
@@ -1257,7 +2073,7 @@ impl AuraEqApp {
                             .clicked()
                             {
                                 lpf_enabled = !lpf_enabled;
-                                filter_strip_changed = true;
+                                filter_toggle_changed = true;
                             }
                             let drag_w = ui.available_width().max(64.0);
                             if ui
@@ -1272,13 +2088,23 @@ impl AuraEqApp {
                                 .on_hover_text(texts.lpf_tooltip)
                                 .changed()
                             {
-                                filter_strip_changed = true;
+                                filter_freq_changed = true;
                             }
                         });
 
-                        if filter_strip_changed {
+                        if filter_toggle_changed || filter_freq_changed {
+                            let before = self.settings.eq.clone();
                             self.settings.eq.set_hpf(hpf_enabled, hpf_freq);
                             self.settings.eq.set_lpf(lpf_enabled, lpf_freq);
+                            if filter_toggle_changed {
+                                self.history.record_change(before, &self.settings.eq);
+                            } else {
+                                self.history.record_coalesced(
+                                    before,
+                                    &self.settings.eq,
+                                    Instant::now(),
+                                );
+                            }
                             self.settings.active_preset = texts.preset_custom.to_string();
                             self.sync_equalizer_from_settings();
                             if self.settings.show_config_preview {
@@ -1286,7 +2112,7 @@ impl AuraEqApp {
                             }
                         }
 
-                        const BOTTOM_RESERVE: f32 = 104.0;
+                        const BOTTOM_RESERVE: f32 = 124.0;
                         let preamp_budget = (ui.available_height() - BOTTOM_RESERVE).max(0.0);
                         let mut preamp = self.settings.eq.preamp_db;
                         let mut preamp_changed = false;
@@ -1313,36 +2139,18 @@ impl AuraEqApp {
                                 },
                             );
                         } else {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.spacing_mut().interact_size.y = 16.0;
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(texts.preamp_label).size(11.5).color(
-                                        if self.settings.eq.enabled {
-                                            palette.text_primary
-                                        } else {
-                                            palette.text_muted
-                                        },
-                                    ));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        let readout =
-                                            format!("{} dB", widgets::format_db_value(preamp));
-                                        let readout_color =
-                                            if !self.settings.eq.enabled || preamp.abs() < 0.05 {
-                                                palette.text_muted
-                                            } else {
-                                                palette.text_primary
-                                            };
-                                        ui.label(
-                                            RichText::new(readout)
-                                                .size(11.0)
-                                                .monospace()
-                                                .color(readout_color),
-                                        );
-                                    });
-                                });
-
-                                ui.spacing_mut().slider_width = ui.available_width().max(64.0);
+                                ui.label(RichText::new(texts.preamp_label).size(10.5).color(
+                                    if self.settings.eq.enabled {
+                                        palette.text_primary
+                                    } else {
+                                        palette.text_muted
+                                    },
+                                ));
+                                let slider_w = (ui.available_width() - 38.0).max(48.0);
+                                ui.spacing_mut().slider_width = slider_w;
                                 let resp = ui.add(
                                     egui::Slider::new(&mut preamp, MIN_PREAMP_DB..=MAX_PREAMP_DB)
                                         .show_value(false)
@@ -1354,11 +2162,91 @@ impl AuraEqApp {
                                 } else if resp.changed() {
                                     preamp_changed = true;
                                 }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let readout = widgets::format_db_value(preamp);
+                                    let readout_color =
+                                        if !self.settings.eq.enabled || preamp.abs() < 0.05 {
+                                            palette.text_muted
+                                        } else {
+                                            palette.text_primary
+                                        };
+                                    ui.label(
+                                        RichText::new(readout)
+                                            .size(10.0)
+                                            .monospace()
+                                            .color(readout_color),
+                                    );
+                                });
                             });
                         }
 
                         if preamp_changed {
+                            let before = self.settings.eq.clone();
                             self.settings.eq.set_preamp(preamp);
+                            self.history.record_coalesced(
+                                before,
+                                &self.settings.eq,
+                                Instant::now(),
+                            );
+                            self.settings.active_preset = texts.preset_custom.to_string();
+                            self.sync_equalizer_from_settings();
+                            if self.settings.show_config_preview {
+                                self.refresh_config_preview();
+                            }
+                        }
+
+                        // Compact stereo balance strip (attenuation-only pan law)
+                        let mut balance = self.settings.eq.balance;
+                        let mut balance_changed = false;
+                        let bal_readout = format_balance_readout(balance, texts.balance_center);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().interact_size.y = 16.0;
+                            ui.label(
+                                RichText::new(texts.balance_label)
+                                    .size(10.5)
+                                    .color(palette.text_muted),
+                            )
+                            .on_hover_text(texts.balance_tooltip);
+
+                            let slider_w = (ui.available_width() - 36.0).max(52.0);
+                            ui.spacing_mut().slider_width = slider_w;
+                            let resp = ui
+                                .add(
+                                    egui::Slider::new(&mut balance, MIN_BALANCE..=MAX_BALANCE)
+                                        .show_value(false)
+                                        .step_by(0.01),
+                                )
+                                .on_hover_text(texts.balance_tooltip);
+                            if resp.double_clicked() {
+                                balance = 0.0;
+                                balance_changed = true;
+                            } else if resp.changed() {
+                                if balance.abs() < 0.02 {
+                                    balance = 0.0;
+                                }
+                                balance_changed = true;
+                            }
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(RichText::new(bal_readout).size(10.0).monospace().color(
+                                    if balance.abs() >= 0.005 {
+                                        palette.primary
+                                    } else {
+                                        palette.text_muted
+                                    },
+                                ));
+                            });
+                        });
+
+                        if balance_changed {
+                            let before = self.settings.eq.clone();
+                            self.settings.eq.set_balance(balance);
+                            self.history.record_coalesced(
+                                before,
+                                &self.settings.eq,
+                                Instant::now(),
+                            );
                             self.settings.active_preset = texts.preset_custom.to_string();
                             self.sync_equalizer_from_settings();
                             if self.settings.show_config_preview {
@@ -1371,12 +2259,16 @@ impl AuraEqApp {
                         let headroom_db = self.settings.eq.recommended_headroom_preamp_db();
                         widgets::peak_meter(
                             ui,
-                            self.meter_left_db,
-                            self.meter_right_db,
-                            self.meter_hold_left_db,
-                            self.meter_hold_right_db,
-                            self.meter_clipped,
-                            headroom_db,
+                            StereoMeterLevels {
+                                peak_left_db: self.meter_left_db,
+                                peak_right_db: self.meter_right_db,
+                                rms_left_db: self.meter_rms_left_db,
+                                rms_right_db: self.meter_rms_right_db,
+                                hold_left_db: self.meter_hold_left_db,
+                                hold_right_db: self.meter_hold_right_db,
+                                clipped: self.meter_clipped,
+                                headroom_db,
+                            },
                             PeakMeterLabels {
                                 title: texts.peak_meter_label,
                                 left: texts.meter_left,
@@ -1414,6 +2306,10 @@ impl AuraEqApp {
                         let mut next_mode = self.settings.eq_view_mode;
                         let mut switch_to_slot: Option<AbSlot> = None;
                         let mut copy_slot_clicked = false;
+                        let mut undo_clicked = false;
+                        let mut redo_clicked = false;
+                        let can_undo = self.history.can_undo();
+                        let can_redo = self.history.can_redo();
                         let active_slot = self.active_slot;
                         let hint_text = match self.settings.eq_view_mode {
                             EqViewMode::Parametric => texts.mixer_hint,
@@ -1505,6 +2401,44 @@ impl AuraEqApp {
                                     {
                                         copy_slot_clicked = true;
                                     }
+
+                                    ui.separator();
+
+                                    if ui
+                                        .add_enabled(
+                                            can_undo,
+                                            egui::Button::new(RichText::new("↶").size(12.0).color(
+                                                if can_undo {
+                                                    palette.text_primary
+                                                } else {
+                                                    palette.disabled
+                                                },
+                                            ))
+                                            .min_size(vec2(26.0, 24.0)),
+                                        )
+                                        .on_hover_text(texts.undo_tooltip)
+                                        .clicked()
+                                    {
+                                        undo_clicked = true;
+                                    }
+
+                                    if ui
+                                        .add_enabled(
+                                            can_redo,
+                                            egui::Button::new(RichText::new("↷").size(12.0).color(
+                                                if can_redo {
+                                                    palette.text_primary
+                                                } else {
+                                                    palette.disabled
+                                                },
+                                            ))
+                                            .min_size(vec2(26.0, 24.0)),
+                                        )
+                                        .on_hover_text(texts.redo_tooltip)
+                                        .clicked()
+                                    {
+                                        redo_clicked = true;
+                                    }
                                 },
                                 |ui| {
                                     ui.add(
@@ -1528,8 +2462,16 @@ impl AuraEqApp {
                         if copy_slot_clicked {
                             self.copy_active_slot_to_other();
                         }
+                        if undo_clicked {
+                            self.undo_eq();
+                        }
+                        if redo_clicked {
+                            self.redo_eq();
+                        }
 
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
+                        self.render_master_tone_strip(ui, &texts);
+                        ui.add_space(4.0);
 
                         match self.settings.eq_view_mode {
                             EqViewMode::Graphic => self.render_graphic_mode(ui, &texts),
@@ -1541,8 +2483,192 @@ impl AuraEqApp {
         });
     }
 
+    fn render_master_tone_strip(&mut self, ui: &mut egui::Ui, texts: &Texts) {
+        let palette = self.palette;
+        let eq_enabled = self.settings.eq.enabled;
+        let tone_active = self.settings.eq.has_active_tone();
+        let mut bass = self.settings.eq.tone_bass_db;
+        let mut treble = self.settings.eq.tone_treble_db;
+        let mut tilt = self.settings.eq.tone_tilt_db;
+        let mut tone_changed = false;
+        let mut reset_clicked = false;
+        let mut lock_toggled = false;
+        let lock_enabled = self.settings.lock_master_tone;
+
+        Frame::new()
+            .fill(palette.bg_elevated)
+            .stroke(Stroke::new(
+                1.0,
+                if tone_active && eq_enabled {
+                    theme::with_alpha(palette.warning, 120)
+                } else {
+                    palette.border_subtle
+                },
+            ))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.set_min_height(20.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().interact_size.y = 18.0;
+
+                    let avail_w = ui.available_width();
+                    let slider_w = ((avail_w - 392.0) / 3.0).clamp(44.0, 138.0);
+
+                    // Compact [Tone] badge
+                    let (badge_rect, _) = ui.allocate_exact_size(vec2(36.0, 18.0), Sense::hover());
+                    let badge_accent = if tone_active && eq_enabled {
+                        palette.warning
+                    } else {
+                        palette.text_muted
+                    };
+                    ui.painter().rect(
+                        badge_rect,
+                        CornerRadius::same(5),
+                        theme::with_alpha(badge_accent, if tone_active { 34 } else { 18 }),
+                        Stroke::new(1.0, theme::with_alpha(badge_accent, 140)),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        badge_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        texts.tone_label,
+                        egui::FontId::proportional(10.5),
+                        badge_accent,
+                    );
+
+                    // Helper closure for each Master Tone slider + readout
+                    let mut draw_tone_slider =
+                        |ui: &mut egui::Ui,
+                         label: &str,
+                         tooltip: &str,
+                         value: &mut f32,
+                         min_db: f32,
+                         max_db: f32| {
+                            ui.label(RichText::new(label).size(10.5).color(if eq_enabled {
+                                palette.text_muted
+                            } else {
+                                palette.disabled
+                            }))
+                            .on_hover_text(tooltip);
+
+                            ui.spacing_mut().slider_width = slider_w;
+                            let resp = ui
+                                .add(
+                                    egui::Slider::new(value, min_db..=max_db)
+                                        .show_value(false)
+                                        .step_by(0.1),
+                                )
+                                .on_hover_text(tooltip);
+                            if resp.double_clicked() {
+                                *value = 0.0;
+                                tone_changed = true;
+                            } else if resp.changed() {
+                                if value.abs() < 0.05 {
+                                    *value = 0.0;
+                                }
+                                tone_changed = true;
+                            }
+
+                            let readout_text = widgets::format_db_value(*value);
+                            let readout_color = if !eq_enabled || value.abs() < 0.05 {
+                                palette.text_muted
+                            } else {
+                                palette.warning
+                            };
+                            ui.add_sized(
+                                vec2(32.0, 18.0),
+                                egui::Label::new(
+                                    RichText::new(readout_text)
+                                        .size(10.0)
+                                        .monospace()
+                                        .color(readout_color),
+                                ),
+                            );
+                        };
+
+                    draw_tone_slider(
+                        ui,
+                        texts.tone_bass,
+                        texts.tone_bass_tooltip,
+                        &mut bass,
+                        MIN_TONE_DB,
+                        MAX_TONE_DB,
+                    );
+                    draw_tone_slider(
+                        ui,
+                        texts.tone_treble,
+                        texts.tone_treble_tooltip,
+                        &mut treble,
+                        MIN_TONE_DB,
+                        MAX_TONE_DB,
+                    );
+                    draw_tone_slider(
+                        ui,
+                        texts.tone_tilt,
+                        texts.tone_tilt_tooltip,
+                        &mut tilt,
+                        MIN_TILT_DB,
+                        MAX_TILT_DB,
+                    );
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+
+                        if ui
+                            .add_enabled(
+                                tone_active,
+                                egui::Button::new(
+                                    RichText::new(texts.tone_reset)
+                                        .size(10.5)
+                                        .monospace()
+                                        .color(if tone_active {
+                                            palette.text_primary
+                                        } else {
+                                            palette.disabled
+                                        }),
+                                )
+                                .min_size(vec2(36.0, 18.0)),
+                            )
+                            .on_hover_text(texts.tone_reset_tooltip)
+                            .clicked()
+                        {
+                            reset_clicked = true;
+                        }
+
+                        if pill_toggle_button(
+                            ui,
+                            texts.tone_lock,
+                            lock_enabled,
+                            palette.warning,
+                            vec2(38.0, 18.0),
+                            &palette,
+                        )
+                        .on_hover_text(texts.tone_lock_tooltip)
+                        .clicked()
+                        {
+                            lock_toggled = true;
+                        }
+                    });
+                });
+            });
+
+        if lock_toggled {
+            self.settings.lock_master_tone = !self.settings.lock_master_tone;
+            self.settings_dirty = true;
+        }
+        if reset_clicked {
+            self.reset_master_tone();
+        } else if tone_changed {
+            self.set_master_tone(bass, treble, tilt);
+        }
+    }
+
     fn handle_graph_action(&mut self, action: GraphAction, texts: &Texts) {
+        let before = self.settings.eq.clone();
         let mut modified = false;
+        let mut discrete = false;
         match action {
             GraphAction::SelectBand(idx) => {
                 self.selected_band = idx.min(BAND_COUNT - 1);
@@ -1576,10 +2702,17 @@ impl AuraEqApp {
                 let next_enabled = !self.settings.eq.band_enabled[idx];
                 self.settings.eq.set_band_enabled(idx, next_enabled);
                 modified = true;
+                discrete = true;
             }
         }
 
         if modified {
+            if discrete {
+                self.history.record_change(before, &self.settings.eq);
+            } else {
+                self.history
+                    .record_coalesced(before, &self.settings.eq, Instant::now());
+            }
             self.settings.active_preset = texts.preset_custom.to_string();
             self.sync_equalizer_from_settings();
             if self.settings.show_config_preview {
@@ -1625,7 +2758,10 @@ impl AuraEqApp {
             self.selected_band = idx;
         }
         if let Some((idx, gain)) = changed_band {
+            let before = self.settings.eq.clone();
             self.settings.eq.set_band_gain(idx, gain);
+            self.history
+                .record_coalesced(before, &self.settings.eq, Instant::now());
             self.settings.active_preset = texts.preset_custom.to_string();
             self.sync_equalizer_from_settings();
             if self.settings.show_config_preview {
@@ -1641,6 +2777,9 @@ impl AuraEqApp {
         let mut next_selected = selected;
         let mut toggled_band: Option<usize> = None;
 
+        let compact = ui.available_height() < 195.0;
+        let card_h = if compact { 46.0 } else { 54.0 };
+
         // 1. Top 10-Band Channel Selector Strip
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -1654,7 +2793,7 @@ impl AuraEqApp {
 
                     let card_w = col_ui.available_width().max(42.0);
                     let (rect, resp) =
-                        col_ui.allocate_exact_size(vec2(card_w, 54.0), Sense::click());
+                        col_ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
 
                     if resp.clicked() {
                         next_selected = idx;
@@ -1693,8 +2832,9 @@ impl AuraEqApp {
                         );
 
                         // Top row: band number + status LED dot
+                        let top_y = rect.top() + if compact { 9.0 } else { 10.5 };
                         painter.text(
-                            pos2(rect.left() + 7.0, rect.top() + 10.5),
+                            pos2(rect.left() + 7.0, top_y),
                             egui::Align2::LEFT_CENTER,
                             format!("{}", idx + 1),
                             egui::FontId::monospace(10.0),
@@ -1705,7 +2845,7 @@ impl AuraEqApp {
                             },
                         );
 
-                        let led_center = pos2(rect.right() - 8.5, rect.top() + 10.5);
+                        let led_center = pos2(rect.right() - 8.5, top_y);
                         if active {
                             painter.circle_filled(
                                 led_center,
@@ -1725,10 +2865,10 @@ impl AuraEqApp {
 
                         // Middle row: compact frequency label
                         painter.text(
-                            pos2(rect.center().x, rect.top() + 27.0),
+                            pos2(rect.center().x, rect.center().y),
                             egui::Align2::CENTER_CENTER,
                             format_compact_freq(freq),
-                            egui::FontId::proportional(11.5),
+                            egui::FontId::proportional(if compact { 11.0 } else { 11.5 }),
                             if active {
                                 palette.text_primary
                             } else {
@@ -1756,7 +2896,10 @@ impl AuraEqApp {
                             palette.text_muted
                         };
                         painter.text(
-                            pos2(rect.center().x, rect.bottom() - 10.5),
+                            pos2(
+                                rect.center().x,
+                                rect.bottom() - if compact { 8.5 } else { 10.5 },
+                            ),
                             egui::Align2::CENTER_CENTER,
                             sub_text,
                             egui::FontId::monospace(9.5),
@@ -1769,8 +2912,10 @@ impl AuraEqApp {
 
         self.selected_band = next_selected;
         if let Some(idx) = toggled_band {
+            let before = self.settings.eq.clone();
             let next_on = !self.settings.eq.band_enabled[idx];
             self.settings.eq.set_band_enabled(idx, next_on);
+            self.history.record_change(before, &self.settings.eq);
             self.settings.active_preset = texts.preset_custom.to_string();
             self.sync_equalizer_from_settings();
             if self.settings.show_config_preview {
@@ -1778,14 +2923,14 @@ impl AuraEqApp {
             }
         }
 
-        ui.add_space(5.0);
+        ui.add_space(if compact { 3.0 } else { 5.0 });
         ui.separator();
-        ui.add_space(5.0);
+        ui.add_space(if compact { 3.0 } else { 5.0 });
 
         // 2. Selected Band Inspector Panel
         let idx = self.selected_band.min(BAND_COUNT - 1);
         let avail_w = ui.available_width();
-        let inspector_h = ui.available_height().max(108.0);
+        let inspector_h = ui.available_height().max(96.0);
         let left_col_w = (avail_w * 0.46).clamp(245.0, 315.0);
         let right_col_w = (avail_w - left_col_w - 10.0).max(200.0);
 
@@ -1862,13 +3007,13 @@ impl AuraEqApp {
                         }
                     });
 
-                    ui.add_space(6.0);
+                    ui.add_space(if compact { 3.0 } else { 6.0 });
                     ui.label(
                         RichText::new(texts.filter_type_label)
                             .size(11.0)
                             .color(palette.text_muted),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(if compact { 2.0 } else { 4.0 });
 
                     let filter_rows: [[FilterKind; 3]; 2] = [
                         [
@@ -1880,6 +3025,7 @@ impl AuraEqApp {
                     ];
 
                     let pill_w = ((left_col_w - 10.0) / 3.0).max(70.0);
+                    let pill_h = if compact { 21.0 } else { 24.0 };
                     for row in filter_rows {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
@@ -1890,7 +3036,7 @@ impl AuraEqApp {
                                     filter_kind_text(fkind, texts),
                                     selected_kind,
                                     palette.secondary,
-                                    vec2(pill_w, 24.0),
+                                    vec2(pill_w, pill_h),
                                     &palette,
                                 )
                                 .clicked()
@@ -1901,7 +3047,7 @@ impl AuraEqApp {
                                 }
                             }
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(if compact { 3.0 } else { 4.0 });
                     }
                 },
             );
@@ -2007,10 +3153,13 @@ impl AuraEqApp {
             return;
         }
 
+        let before = self.settings.eq.clone();
         let mut modified = false;
+        let mut discrete = false;
         if band_on_changed {
             self.settings.eq.set_band_enabled(idx, band_on);
             modified = true;
+            discrete = true;
         }
         if kind_changed {
             let prev_q = self.settings.eq.q_factors[idx];
@@ -2019,6 +3168,7 @@ impl AuraEqApp {
                 self.settings.eq.set_band_q(idx, preferred_q_for_kind(kind));
             }
             modified = true;
+            discrete = true;
         }
         if freq_changed {
             self.settings.eq.set_band_freq(idx, freq);
@@ -2034,6 +3184,12 @@ impl AuraEqApp {
         }
 
         if modified {
+            if discrete {
+                self.history.record_change(before, &self.settings.eq);
+            } else {
+                self.history
+                    .record_coalesced(before, &self.settings.eq, Instant::now());
+            }
             self.settings.active_preset = texts.preset_custom.to_string();
             self.sync_equalizer_from_settings();
             if self.settings.show_config_preview {
@@ -2138,6 +3294,273 @@ impl AuraEqApp {
             }
             self.settings.show_config_preview = open && !close_clicked;
         }
+
+        // Import / Export Preset modal (AutoEQ .txt / JSON / TOML)
+        if self.import_export_modal_open {
+            let palette = self.palette;
+            let mut open = self.import_export_modal_open;
+            let mut do_import = false;
+            let mut close_clicked = false;
+            let mut copied_export = false;
+            let mut active_tab = self.import_export_tab;
+            let mut active_format = self.export_format;
+            let export_preview = if active_tab == ImportExportTab::Export {
+                self.build_export_text()
+            } else {
+                String::new()
+            };
+
+            egui::Window::new(texts.import_export_modal_title)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(vec2(540.0, 390.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if pill_toggle_button(
+                            ui,
+                            texts.tab_import,
+                            active_tab == ImportExportTab::Import,
+                            palette.primary,
+                            vec2(90.0, 24.0),
+                            &palette,
+                        )
+                        .clicked()
+                        {
+                            active_tab = ImportExportTab::Import;
+                        }
+                        if pill_toggle_button(
+                            ui,
+                            texts.tab_export,
+                            active_tab == ImportExportTab::Export,
+                            palette.primary,
+                            vec2(90.0, 24.0),
+                            &palette,
+                        )
+                        .clicked()
+                        {
+                            active_tab = ImportExportTab::Export;
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    match active_tab {
+                        ImportExportTab::Import => {
+                            ui.horizontal(|ui| {
+                                ui.label(texts.import_name_label);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.import_preset_name)
+                                        .hint_text(texts.import_name_placeholder)
+                                        .desired_width(260.0),
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(texts.import_paste_prompt)
+                                    .size(11.5)
+                                    .color(palette.text_muted),
+                            );
+                            ui.add_space(4.0);
+                            ScrollArea::vertical().max_height(210.0).show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.import_text)
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_rows(10)
+                                        .desired_width(f32::INFINITY),
+                                );
+                            });
+                            ui.add_space(6.0);
+
+                            let detected = detect_import_format(&self.import_text, &texts);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {detected}",
+                                        texts.import_detected_format
+                                    ))
+                                    .size(11.0)
+                                    .color(palette.text_muted),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button(texts.cancel).clicked() {
+                                        close_clicked = true;
+                                    }
+                                    if ui.button(texts.import_paste_btn).clicked() {
+                                        self.import_text.clear();
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            !self.import_text.trim().is_empty(),
+                                            egui::Button::new(
+                                                RichText::new(texts.import_apply_btn)
+                                                    .strong()
+                                                    .color(palette.primary_text),
+                                            )
+                                            .fill(palette.primary),
+                                        )
+                                        .clicked()
+                                    {
+                                        do_import = true;
+                                    }
+                                });
+                            });
+                        }
+                        ImportExportTab::Export => {
+                            ui.horizontal(|ui| {
+                                ui.label(texts.export_format_label);
+                                for (fmt, label) in [
+                                    (ExportFormat::AutoEqTxt, texts.format_autoeq),
+                                    (ExportFormat::Json, texts.format_json),
+                                    (ExportFormat::Toml, texts.format_toml),
+                                ] {
+                                    if pill_toggle_button(
+                                        ui,
+                                        label,
+                                        active_format == fmt,
+                                        palette.secondary,
+                                        vec2(82.0, 22.0),
+                                        &palette,
+                                    )
+                                    .clicked()
+                                    {
+                                        active_format = fmt;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ScrollArea::both().max_height(240.0).show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut export_preview.as_str())
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_width(f32::INFINITY),
+                                );
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if ui.button(texts.copy_config).clicked() {
+                                    ui.ctx().copy_text(export_preview.clone());
+                                    copied_export = true;
+                                }
+                                if ui.button(texts.close).clicked() {
+                                    close_clicked = true;
+                                }
+                            });
+                        }
+                    }
+                });
+
+            self.import_export_tab = active_tab;
+            self.export_format = active_format;
+            if copied_export {
+                self.set_status(texts.copied_config, false);
+            }
+            if do_import && self.import_preset_from_text() {
+                close_clicked = true;
+            }
+            self.import_export_modal_open = open && !close_clicked;
+        }
+
+        // System Audio Backup Manager modal
+        if self.backup_manager_modal_open {
+            let palette = self.palette;
+            let mut open = self.backup_manager_modal_open;
+            let mut refresh_clicked = false;
+            let mut close_clicked = false;
+            let mut restore_target: Option<ConfigBackup> = None;
+
+            egui::Window::new(texts.backup_manager_title)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(vec2(520.0, 340.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button(texts.backup_refresh_btn).clicked() {
+                            refresh_clicked = true;
+                        }
+                        if ui.button(texts.close).clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    if self.persisted_backups.is_empty() {
+                        ui.label(
+                            RichText::new(texts.backup_empty)
+                                .size(12.0)
+                                .color(palette.text_muted),
+                        );
+                    } else {
+                        ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            for backup in &self.persisted_backups {
+                                Frame::new()
+                                    .fill(palette.bg_elevated)
+                                    .stroke(Stroke::new(1.0, palette.border_subtle))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(8, 6))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(&backup.created_at)
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .monospace()
+                                                        .color(palette.text_primary),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} • {} {}",
+                                                        backup.id,
+                                                        backup.files.len(),
+                                                        texts.backup_files_count
+                                                    ))
+                                                    .size(10.5)
+                                                    .monospace()
+                                                    .color(palette.text_muted),
+                                                );
+                                                if !backup.notes.is_empty() {
+                                                    ui.label(
+                                                        RichText::new(&backup.notes)
+                                                            .size(11.0)
+                                                            .color(palette.text_muted),
+                                                    );
+                                                }
+                                            });
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if ui.button(texts.backup_restore_btn).clicked()
+                                                    {
+                                                        restore_target = Some(backup.clone());
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        });
+                    }
+                });
+
+            if refresh_clicked {
+                self.refresh_persisted_backups();
+            }
+            if let Some(backup) = restore_target
+                && self.restore_specific_backup(&backup)
+            {
+                close_clicked = true;
+            }
+            self.backup_manager_modal_open = open && !close_clicked;
+        }
     }
 }
 
@@ -2145,6 +3568,7 @@ impl eframe::App for AuraEqApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.sync_theme(&ctx);
+        self.handle_keyboard_shortcuts(&ctx);
 
         // Track window dimensions for persistence
         let content_rect = ui.max_rect();
@@ -2278,6 +3702,66 @@ const fn theme_display_name(theme: AppTheme, texts: &Texts) -> &'static str {
     }
 }
 
+const fn category_label(category: PresetCategory, texts: &Texts) -> &'static str {
+    match category {
+        PresetCategory::Reference => texts.category_reference,
+        PresetCategory::Music => texts.category_music,
+        PresetCategory::Voice => texts.category_voice,
+        PresetCategory::Gaming => texts.category_gaming,
+        PresetCategory::Custom => texts.category_custom,
+    }
+}
+
+const fn signal_kind_label(kind: TestSignalKind, texts: &Texts) -> &'static str {
+    match kind {
+        TestSignalKind::PinkNoise => texts.signal_pink,
+        TestSignalKind::WhiteNoise => texts.signal_white,
+        TestSignalKind::MultiTone => texts.signal_multi,
+        TestSignalKind::SineSweep => texts.signal_sweep,
+    }
+}
+
+const fn spectrum_style_label(style: SpectrumStyle, texts: &Texts) -> &'static str {
+    match style {
+        SpectrumStyle::SmoothGradient => texts.style_smooth,
+        SpectrumStyle::RtaBars => texts.style_bars,
+        SpectrumStyle::LedMatrix => texts.style_led,
+        SpectrumStyle::MinimalLine => texts.style_line,
+    }
+}
+
+const fn spectrum_tilt_label(tilt: SpectrumTilt, texts: &Texts) -> &'static str {
+    match tilt {
+        SpectrumTilt::Flat0 => texts.tilt_flat,
+        SpectrumTilt::Pink3 => texts.tilt_pink3,
+        SpectrumTilt::Studio45 => texts.tilt_studio45,
+    }
+}
+
+fn format_balance_readout(balance: f32, center_label: &str) -> String {
+    if !balance.is_finite() || balance.abs() < 0.005 {
+        center_label.to_string()
+    } else if balance < 0.0 {
+        format!("L{:.0}", (-balance * 100.0).round().clamp(1.0, 100.0))
+    } else {
+        format!("R{:.0}", (balance * 100.0).round().clamp(1.0, 100.0))
+    }
+}
+
+fn detect_import_format(text: &str, texts: &Texts) -> &'static str {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    if trimmed.starts_with('{') {
+        texts.format_json
+    } else if trimmed.lines().any(|line| {
+        let t = line.trim_start();
+        t.starts_with("gains_db") && t.contains('=')
+    }) {
+        texts.format_toml
+    } else {
+        texts.format_autoeq
+    }
+}
+
 fn pill_toggle_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -2319,6 +3803,7 @@ mod tests {
     struct MockBackend {
         applied: bool,
         available: bool,
+        backups: Vec<ConfigBackup>,
     }
 
     impl AudioBackend for MockBackend {
@@ -2337,7 +3822,12 @@ mod tests {
                 "Built-in Audio Analog Stereo",
             );
             dev.is_default = true;
-            Ok(vec![dev])
+            let usb = AudioDevice::new(
+                "alsa_output.usb-dac.analog-stereo",
+                "USB Studio DAC",
+                "USB Studio DAC",
+            );
+            Ok(vec![dev, usb])
         }
 
         fn default_device(&self) -> Result<Option<AudioDevice>, AudioError> {
@@ -2351,7 +3841,7 @@ mod tests {
                 applied: self.applied,
                 bypassed: false,
                 active_device_id: None,
-                last_backup_id: None,
+                last_backup_id: self.backups.first().map(|b| b.id.clone()),
                 detail: if self.applied {
                     "Live PipeWire filter-chain active".to_string()
                 } else {
@@ -2369,7 +3859,9 @@ mod tests {
         }
 
         fn backup_system_config(&mut self) -> Result<ConfigBackup, AudioError> {
-            Ok(ConfigBackup::new(self.name(), Vec::new(), "mock backup"))
+            let backup = ConfigBackup::new(self.name(), Vec::new(), "mock backup");
+            self.backups.insert(0, backup.clone());
+            Ok(backup)
         }
 
         fn apply_eq(
@@ -2389,6 +3881,10 @@ mod tests {
         fn bypass(&mut self, _bypassed: bool) -> Result<(), AudioError> {
             Ok(())
         }
+
+        fn list_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
+            Ok(self.backups.clone())
+        }
     }
 
     fn make_test_app(
@@ -2396,6 +3892,16 @@ mod tests {
         lang: Language,
         applied: bool,
         long_status: &str,
+    ) -> AuraEqApp {
+        make_test_app_with_backups(temp_dir, lang, applied, long_status, Vec::new())
+    }
+
+    fn make_test_app_with_backups(
+        temp_dir: &TempDir,
+        lang: Language,
+        applied: bool,
+        long_status: &str,
+        persisted_backups: Vec<ConfigBackup>,
     ) -> AuraEqApp {
         let settings_store = SettingsStore::new(temp_dir.path().join("settings.toml"));
         let preset_manager = PresetManager::new(temp_dir.path().join("presets"));
@@ -2411,16 +3917,25 @@ mod tests {
             "Built-in Audio Analog Stereo",
         );
         dev.is_default = true;
+        let usb = AudioDevice::new(
+            "alsa_output.usb-dac.analog-stereo",
+            "USB Studio DAC",
+            "USB Studio DAC",
+        );
 
         let initial_eq = settings.eq.clone();
         let applied_theme = theme::resolve_theme(settings.theme, None);
         let palette = theme::palette_for(applied_theme);
         let now = Instant::now();
+        let last_backup = persisted_backups.first().cloned();
+        let mut analyzer = SpectrumAnalyzer::new();
+        analyzer.set_smoothing(settings.spectrum_smoothing);
 
         AuraEqApp {
             backend: Box::new(MockBackend {
                 applied,
                 available: true,
+                backups: persisted_backups.clone(),
             }),
             monitor: Box::new(NoopMonitorTap::default()),
             settings_store,
@@ -2429,14 +3944,23 @@ mod tests {
             palette,
             preset_manager,
             equalizer: GraphicEqualizer::with_params(DSP_SAMPLE_RATE, settings.eq),
-            analyzer: SpectrumAnalyzer::new(),
-            test_signal: TestSignalGenerator::new(DSP_SAMPLE_RATE, TestSignalKind::PinkNoise),
-            devices: vec![dev],
-            last_backup: None,
+            analyzer,
+            test_signal: TestSignalGenerator::new(DSP_SAMPLE_RATE, settings.test_signal_kind),
+            devices: vec![dev, usb],
+            persisted_backups,
+            last_backup,
             status_message: long_status.to_string(),
             status_is_error: false,
             save_preset_modal_open: false,
             new_preset_name: String::new(),
+            import_export_modal_open: false,
+            import_export_tab: ImportExportTab::Import,
+            import_preset_name: String::new(),
+            import_text: String::new(),
+            export_format: ExportFormat::AutoEqTxt,
+            backup_manager_modal_open: false,
+            preset_search_query: String::new(),
+            preset_category_filter: None,
             config_preview_text: String::new(),
             settings_dirty: false,
             live_sync_dirty: false,
@@ -2446,6 +3970,8 @@ mod tests {
             last_live_sync_instant: now,
             meter_left_db: -120.0,
             meter_right_db: -120.0,
+            meter_rms_left_db: -120.0,
+            meter_rms_right_db: -120.0,
             meter_hold_left_db: -120.0,
             meter_hold_right_db: -120.0,
             meter_hold_left_at: now,
@@ -2455,6 +3981,7 @@ mod tests {
             active_slot: AbSlot::A,
             slot_a: initial_eq.clone(),
             slot_b: initial_eq,
+            history: EqHistory::new(),
         }
     }
 
@@ -2781,6 +4308,12 @@ mod tests {
                             ("Slot A", "A"),
                             ("Slot B", "B"),
                             ("Copy A->B", texts.ab_copy_a_to_b),
+                            ("Tone Badge", texts.tone_label),
+                            ("Tone Bass", texts.tone_bass),
+                            ("Tone Treble", texts.tone_treble),
+                            ("Tone Tilt", texts.tone_tilt),
+                            ("Tone Lock", texts.tone_lock),
+                            ("Tone Reset", texts.tone_reset),
                             ("HPF", texts.hpf_label),
                             ("LPF", texts.lpf_label),
                             ("Peak Meter", texts.peak_meter_label),
@@ -3060,5 +4593,432 @@ mod tests {
             "expected right meter <= -100.0 dB on silence, got {}",
             app.meter_right_db
         );
+    }
+
+    #[test]
+    fn undo_and_redo_restore_prior_eq_curves() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+        assert!(!app.history.can_undo());
+        assert!(!app.history.can_redo());
+
+        // Select Rock preset (records Flat on undo stack)
+        app.select_preset("Rock");
+        assert!(app.history.can_undo());
+        let rock_gains = app.settings.eq.gains_db;
+        assert!((rock_gains[0] - 4.0).abs() < 1e-4);
+
+        // Apply Auto Headroom (records Rock on undo stack)
+        app.apply_auto_headroom();
+        let after_headroom_preamp = app.settings.eq.preamp_db;
+        assert!((after_headroom_preamp - (-4.0)).abs() < 1e-4);
+
+        // Undo -> back to Rock preamp (-3.5)
+        app.undo_eq();
+        assert!((app.settings.eq.preamp_db - (-3.5)).abs() < 1e-4);
+        assert_eq!(app.equalizer.params().preamp_db, app.settings.eq.preamp_db);
+        assert!(app.history.can_redo());
+
+        // Undo again -> back to Flat (0.0)
+        app.undo_eq();
+        assert_eq!(app.settings.eq.gains_db, [0.0; BAND_COUNT]);
+        assert!(!app.history.can_undo());
+
+        // Redo -> back to Rock
+        app.redo_eq();
+        assert_eq!(app.settings.eq.gains_db, rock_gains);
+        assert_eq!(app.equalizer.params().gains_db, rock_gains);
+    }
+
+    #[test]
+    fn per_device_profile_pinning_auto_switches_preset_on_device_change() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+
+        let usb_id = "alsa_output.usb-dac.analog-stereo";
+        app.select_preset("Jazz");
+        app.pin_current_preset_to_device(usb_id);
+        assert_eq!(app.settings.profile_for_device(usb_id), Some("Jazz"));
+
+        // Switch preset manually to Rock on default device
+        app.select_preset("Rock");
+        assert_eq!(app.settings.active_preset, "Rock");
+
+        // Switch output device to USB DAC -> should auto-switch to pinned "Jazz"
+        app.select_device(Some(usb_id.to_string()));
+        assert_eq!(app.settings.active_preset, "Jazz");
+        assert!((app.settings.eq.gains_db[0] - 2.0).abs() < 1e-4);
+        assert!(app.history.can_undo());
+
+        // Unpin removes binding cleanly
+        app.unpin_device_profile(usb_id);
+        assert!(app.settings.profile_for_device(usb_id).is_none());
+    }
+
+    #[test]
+    fn startup_persisted_backup_discovery_enables_restore_across_restarts() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let persisted = ConfigBackup::new(
+            "PipeWire Filter-Chain",
+            Vec::new(),
+            "Previous session backup",
+        );
+        let mut app = make_test_app_with_backups(
+            &temp_dir,
+            Language::En,
+            true,
+            "Ready",
+            vec![persisted.clone()],
+        );
+
+        assert_eq!(app.persisted_backups.len(), 1);
+        assert_eq!(app.last_backup.as_ref().map(|b| &b.id), Some(&persisted.id));
+
+        // Restoring from discovered backup works even before applying in this session
+        app.restore_system_backup();
+        assert!(!app.backend.status().applied);
+        assert!(!app.status_is_error);
+
+        // Refreshing backups after apply updates persisted_backups list
+        app.trigger_apply_to_system();
+        assert!(app.persisted_backups.len() >= 2);
+    }
+
+    #[test]
+    fn autoeq_import_flow_updates_eq_parameters_and_equalizer() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+
+        app.import_preset_name = "HD 650 AutoEQ".to_string();
+        app.import_text = "\
+Preamp: -5.5 dB
+Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71
+Filter 2: ON PK Fc 250 Hz Gain -2.0 dB Q 1.41
+"
+        .to_string();
+
+        assert!(app.import_preset_from_text());
+        assert_eq!(app.settings.active_preset, "HD 650 AutoEQ");
+        assert!((app.settings.eq.preamp_db - (-5.5)).abs() < 1e-4);
+        assert!((app.settings.eq.freqs_hz[0] - 105.0).abs() < 1e-3);
+        assert!((app.settings.eq.gains_db[0] - 5.5).abs() < 1e-3);
+        assert!((app.equalizer.params().gains_db[1] - (-2.0)).abs() < 1e-3);
+        assert!(!app.settings.eq.band_enabled[2]);
+        assert!(app.history.can_undo());
+        assert!(app.preset_manager.find("HD 650 AutoEQ").is_some());
+
+        // Export formats generate non-empty expected outputs
+        app.export_format = ExportFormat::AutoEqTxt;
+        assert!(app.build_export_text().contains("Preamp: -5.50 dB"));
+        app.export_format = ExportFormat::Json;
+        assert!(app.build_export_text().contains("\"HD 650 AutoEQ\""));
+        app.export_format = ExportFormat::Toml;
+        assert!(app.build_export_text().contains("gains_db ="));
+    }
+
+    #[test]
+    fn stereo_balance_and_rms_metering_update_in_test_signal_and_live_monitor() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let ctx = egui::Context::default();
+
+        // 1. DSP Test Signal with hard-left balance (-0.75) -> R is attenuated (~ -12 dB vs L), RMS < Peak
+        let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+        app.settings.eq.set_balance(-0.75);
+        app.sync_equalizer_from_settings();
+        app.set_spectrum_source(SpectrumSource::DspTestSignal);
+        app.settings.test_signal_kind = TestSignalKind::MultiTone;
+        app.test_signal.set_kind(TestSignalKind::MultiTone);
+
+        app.step_dsp_and_spectrum(&ctx);
+        assert!(app.meter_left_db > -30.0);
+        assert!(app.meter_rms_left_db > -40.0);
+        assert!(app.meter_rms_left_db <= app.meter_left_db + 0.05);
+        assert!(
+            app.meter_left_db - app.meter_right_db > 10.0,
+            "expected right channel attenuated by ~12 dB at balance -0.75, L={}, R={}",
+            app.meter_left_db,
+            app.meter_right_db
+        );
+
+        // 2. Live Monitor computes independent RMS alongside Peak
+        let shared_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+        app.monitor = Box::new(MockMonitorTap {
+            buffer: std::sync::Arc::clone(&shared_buf),
+            running: true,
+        });
+        app.settings.spectrum_source = SpectrumSource::LiveMonitor;
+        {
+            let mut guard = shared_buf.lock().expect("lock mock buffer");
+            for n in 0..480 {
+                let s = 0.5 * (std::f32::consts::TAU * 1000.0 * n as f32 / DSP_SAMPLE_RATE).sin();
+                guard.extend_from_slice(&[s, s * 0.5]);
+            }
+        }
+        app.step_dsp_and_spectrum(&ctx);
+        let crest_l = app.meter_left_db - app.meter_rms_left_db;
+        assert!(
+            (crest_l - 3.01).abs() < 0.15,
+            "expected ~3.01 dB sine crest factor in LiveMonitor, got {crest_l}"
+        );
+        assert!(
+            (app.meter_rms_left_db - app.meter_rms_right_db - 6.02).abs() < 0.15,
+            "expected ~6.02 dB L/R RMS separation in LiveMonitor"
+        );
+    }
+
+    #[test]
+    fn master_tone_strip_renders_without_clipping_across_all_themes_and_languages() {
+        let temp_dir = TempDir::new().expect("tempdir");
+
+        for app_theme in AppTheme::ALL {
+            for mode in [EqViewMode::Parametric, EqViewMode::Graphic] {
+                for lang in [Language::En, Language::Th] {
+                    for (width, height) in [(1100.0, 680.0), (860.0, 560.0)] {
+                        let mut app = make_test_app(&temp_dir, lang, false, "Ready");
+                        app.settings.theme = app_theme;
+                        app.settings.eq_view_mode = mode;
+                        app.settings.eq.set_tone_bass(4.0);
+                        app.settings.eq.set_tone_treble(-2.0);
+                        app.settings.eq.set_tone_tilt(1.5);
+                        app.sync_equalizer_from_settings();
+
+                        let texts = app.texts();
+                        let shapes = run_full_app_frame(&mut app, width, height);
+
+                        let (tone_rect, tone_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_label).unwrap_or_else(
+                                || panic!("missing Tone badge for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+                        let (bass_rect, bass_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_bass).unwrap_or_else(
+                                || panic!("missing Tone Bass for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+                        let (treble_rect, treble_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_treble).unwrap_or_else(
+                                || panic!("missing Tone Treble for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+                        let (tilt_rect, tilt_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_tilt).unwrap_or_else(
+                                || panic!("missing Tone Tilt for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+                        let (lock_rect, lock_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_lock).unwrap_or_else(
+                                || panic!("missing Tone Lock for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+                        let (reset_rect, reset_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.tone_reset).unwrap_or_else(
+                                || panic!("missing Tone Reset for {app_theme:?} {mode:?} {lang:?} at {width}x{height}"),
+                            );
+
+                        for (name, rect, clip) in [
+                            ("Tone", tone_rect, tone_clip),
+                            ("Bass", bass_rect, bass_clip),
+                            ("Treble", treble_rect, treble_clip),
+                            ("Tilt", tilt_rect, tilt_clip),
+                            ("Lock", lock_rect, lock_clip),
+                            ("0 dB", reset_rect, reset_clip),
+                        ] {
+                            assert!(
+                                rect.min.x >= 0.0
+                                    && rect.max.x <= width
+                                    && rect.min.y >= 0.0
+                                    && rect.max.y <= height,
+                                "{name} out of viewport for {app_theme:?} {mode:?} {lang:?} at {width}x{height}: rect={rect:?}"
+                            );
+                            assert!(
+                                rect.min.x >= clip.min.x - 1.0
+                                    && rect.max.x <= clip.max.x + 1.0
+                                    && rect.min.y >= clip.min.y - 1.0
+                                    && rect.max.y <= clip.max.y + 1.0,
+                                "{name} clipped for {app_theme:?} {mode:?} {lang:?} at {width}x{height}: rect={rect:?}, clip={clip:?}"
+                            );
+                        }
+
+                        // Strict left-to-right non-overlapping order across the single-row strip
+                        assert!(
+                            tone_rect.max.x < bass_rect.min.x
+                                && bass_rect.max.x < treble_rect.min.x
+                                && treble_rect.max.x < tilt_rect.min.x
+                                && tilt_rect.max.x < lock_rect.min.x
+                                && lock_rect.max.x < reset_rect.min.x,
+                            "Master Tone strip controls overlapped for {app_theme:?} {mode:?} {lang:?} at {width}x{height}: tone={tone_rect:?}, bass={bass_rect:?}, treble={treble_rect:?}, tilt={tilt_rect:?}, lock={lock_rect:?}, reset={reset_rect:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn master_tone_preserves_10_bands_supports_undo_redo_and_lock_across_presets() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+
+        // Load Rock preset and capture its exact 10-band gains
+        app.select_preset("Rock");
+        let rock_gains = app.settings.eq.gains_db;
+        assert_eq!(app.settings.active_preset, "Rock");
+
+        // Adjust Master Tone -> 10 EQ bands & active_preset stay intact, equalizer updates
+        app.set_master_tone(4.5, -1.5, 2.0);
+        assert_eq!(app.settings.eq.gains_db, rock_gains);
+        assert_eq!(app.settings.active_preset, "Rock");
+        assert!((app.settings.eq.tone_bass_db - 4.5).abs() < 1e-5);
+        assert!((app.settings.eq.tone_treble_db - (-1.5)).abs() < 1e-5);
+        assert!((app.settings.eq.tone_tilt_db - 2.0).abs() < 1e-5);
+        assert!((app.equalizer.params().tone_bass_db - 4.5).abs() < 1e-5);
+        assert!((app.equalizer.params().tone_tilt_db - 2.0).abs() < 1e-5);
+
+        // Undo restores tone back to 0.0 while keeping Rock's 10 bands; Redo restores tone
+        app.undo_eq();
+        assert_eq!(app.settings.eq.gains_db, rock_gains);
+        assert!(!app.settings.eq.has_active_tone());
+        app.redo_eq();
+        assert_eq!(app.settings.eq.gains_db, rock_gains);
+        assert!((app.settings.eq.tone_bass_db - 4.5).abs() < 1e-5);
+
+        // With lock_master_tone = true, switching presets preserves Bass/Treble/Tilt
+        app.settings.lock_master_tone = true;
+        app.select_preset("Jazz");
+        assert_eq!(app.settings.active_preset, "Jazz");
+        assert!((app.settings.eq.gains_db[0] - 2.0).abs() < 1e-4);
+        assert!((app.settings.eq.tone_bass_db - 4.5).abs() < 1e-5);
+        assert!((app.settings.eq.tone_treble_db - (-1.5)).abs() < 1e-5);
+        assert!((app.settings.eq.tone_tilt_db - 2.0).abs() < 1e-5);
+
+        // Importing an AutoEQ preset also preserves Master Tone when locked
+        app.import_preset_name = "Locked Tone Import".to_string();
+        app.import_text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 250 Hz Gain 2.0 dB Q 1.4\n".into();
+        assert!(app.import_preset_from_text());
+        assert!((app.settings.eq.tone_bass_db - 4.5).abs() < 1e-5);
+        assert!((app.settings.eq.tone_treble_db - (-1.5)).abs() < 1e-5);
+        assert!((app.settings.eq.tone_tilt_db - 2.0).abs() < 1e-5);
+
+        // Reset Master Tone zeroes only tone while leaving 10 EQ bands untouched
+        let imported_gains = app.settings.eq.gains_db;
+        app.reset_master_tone();
+        assert!(!app.settings.eq.has_active_tone());
+        assert_eq!(app.settings.eq.gains_db, imported_gains);
+        assert_eq!(app.settings.active_preset, "Locked Tone Import");
+
+        // With lock_master_tone = false, switching presets resets tone to preset's tone (0.0)
+        app.set_master_tone(3.0, 2.0, -1.0);
+        app.settings.lock_master_tone = false;
+        app.select_preset("Classical");
+        assert!(!app.settings.eq.has_active_tone());
+    }
+
+    #[test]
+    fn all_spectrum_styles_and_tilts_render_cleanly_in_all_themes() {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let step_ctx = egui::Context::default();
+
+        for app_theme in AppTheme::ALL {
+            for style in SpectrumStyle::ALL {
+                for tilt in SpectrumTilt::ALL {
+                    let mut app = make_test_app(&temp_dir, Language::En, false, "Ready");
+                    app.settings.theme = app_theme;
+                    app.settings.spectrum_source = SpectrumSource::DspTestSignal;
+                    app.settings.spectrum_style = style;
+                    app.settings.spectrum_tilt = tilt;
+                    app.settings.spectrum_peak_hold = true;
+                    app.settings.show_freq_zones = true;
+                    app.settings.eq.set_band_gain(2, 4.5);
+                    app.settings.eq.set_band_gain(7, -3.0);
+                    app.sync_equalizer_from_settings();
+
+                    // Pump test signal frames into the spectrum analyzer so all bands have live data
+                    for _ in 0..4 {
+                        app.step_dsp_and_spectrum(&step_ctx);
+                    }
+
+                    let shapes = run_full_app_frame(&mut app, 1100.0, 680.0);
+                    assert!(
+                        !shapes.is_empty(),
+                        "expected rendered shapes for {app_theme:?} {style:?} {tilt:?}"
+                    );
+                    let texts = app.texts();
+                    assert!(
+                        find_text_rect_in_shapes(&shapes, texts.badge_test_signal).is_some(),
+                        "expected test signal badge for {app_theme:?} {style:?} {tilt:?}"
+                    );
+                    assert!(
+                        find_text_rect_in_shapes(&shapes, "MID").is_some(),
+                        "expected frequency zone label MID for {app_theme:?} {style:?} {tilt:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn graph_header_stays_single_row_without_clipping_at_1100_and_860() {
+        let temp_dir = TempDir::new().expect("tempdir");
+
+        for applied in [false, true] {
+            for lang in [Language::En, Language::Th] {
+                for (width, height) in [(1100.0, 680.0), (860.0, 560.0)] {
+                    let mut app = make_test_app(&temp_dir, lang, applied, "Ready");
+                    app.settings.spectrum_source = SpectrumSource::DspTestSignal;
+                    let texts = app.texts();
+                    let shapes = run_full_app_frame(&mut app, width, height);
+
+                    let items = [
+                        ("Off", texts.spectrum_off),
+                        ("Live", texts.spectrum_live_short),
+                        ("Test", texts.spectrum_test_short),
+                        ("Range", texts.graph_range_15),
+                        ("Options", texts.graph_options_btn),
+                        ("Limiter", texts.limiter_short),
+                        ("Auto Headroom", texts.auto_headroom),
+                    ];
+
+                    let mut rects: Vec<(&str, Rect)> = Vec::with_capacity(items.len());
+                    for (name, needle) in items {
+                        let (rect, clip) =
+                            find_text_rect_in_shapes(&shapes, needle).unwrap_or_else(|| {
+                                panic!(
+                                    "missing graph header '{name}' ({needle}) in applied={applied} {lang:?} at {width}x{height}"
+                                )
+                            });
+                        assert!(
+                            rect.min.x >= 0.0
+                                && rect.max.x <= width
+                                && rect.min.y >= 0.0
+                                && rect.max.y <= height,
+                            "graph header '{name}' out of viewport in applied={applied} {lang:?} at {width}x{height}: rect={rect:?}"
+                        );
+                        assert!(
+                            rect.min.x >= clip.min.x - 1.0
+                                && rect.max.x <= clip.max.x + 1.0
+                                && rect.min.y >= clip.min.y - 1.0
+                                && rect.max.y <= clip.max.y + 1.0,
+                            "graph header '{name}' clipped in applied={applied} {lang:?} at {width}x{height}: rect={rect:?}, clip={clip:?}"
+                        );
+                        rects.push((name, rect));
+                    }
+
+                    // All controls must sit on the same single horizontal row (within 4px Y center)
+                    let base_y = rects[0].1.center().y;
+                    for (name, rect) in &rects {
+                        assert!(
+                            (rect.center().y - base_y).abs() <= 4.0,
+                            "graph header wrapped vertically for '{name}' in applied={applied} {lang:?} at {width}x{height}: y={}, base_y={base_y}",
+                            rect.center().y
+                        );
+                    }
+
+                    // Strict left-to-right non-overlapping order across the single row
+                    for pair in rects.windows(2) {
+                        let (left_name, left_rect) = pair[0];
+                        let (right_name, right_rect) = pair[1];
+                        assert!(
+                            left_rect.max.x < right_rect.min.x,
+                            "graph header controls overlapped ({left_name} vs {right_name}) in applied={applied} {lang:?} at {width}x{height}: left={left_rect:?}, right={right_rect:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

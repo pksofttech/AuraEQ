@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use aura_dsp::EqParameters;
+use aura_dsp::{EqParameters, TestSignalKind};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -10,6 +11,9 @@ use tracing::warn;
 
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 680.0;
+pub const DEFAULT_SPECTRUM_SMOOTHING: f32 = 0.65;
+pub const MIN_SPECTRUM_SMOOTHING: f32 = 0.20;
+pub const MAX_SPECTRUM_SMOOTHING: f32 = 0.90;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -67,6 +71,60 @@ impl AppTheme {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GraphDbRange {
+    #[default]
+    Standard15,
+    Precision6,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpectrumStyle {
+    #[default]
+    SmoothGradient,
+    RtaBars,
+    LedMatrix,
+    MinimalLine,
+}
+
+impl SpectrumStyle {
+    pub const ALL: [Self; 4] = [
+        Self::SmoothGradient,
+        Self::RtaBars,
+        Self::LedMatrix,
+        Self::MinimalLine,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpectrumTilt {
+    Flat0,
+    #[default]
+    Pink3,
+    Studio45,
+}
+
+impl SpectrumTilt {
+    pub const ALL: [Self; 3] = [Self::Flat0, Self::Pink3, Self::Studio45];
+
+    #[must_use]
+    pub const fn db_per_octave(self) -> f32 {
+        match self {
+            Self::Flat0 => 0.0,
+            Self::Pink3 => 3.0,
+            Self::Studio45 => 4.5,
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_spectrum_smoothing() -> f32 {
+    DEFAULT_SPECTRUM_SMOOTHING
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -81,6 +139,26 @@ pub struct AppSettings {
     pub spectrum_source: SpectrumSource,
     pub show_config_preview: bool,
     pub eq_view_mode: EqViewMode,
+    #[serde(default)]
+    pub device_profiles: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub auto_switch_device_profile: bool,
+    #[serde(default)]
+    pub graph_db_range: GraphDbRange,
+    #[serde(default = "default_true")]
+    pub spectrum_peak_hold: bool,
+    #[serde(default)]
+    pub test_signal_kind: TestSignalKind,
+    #[serde(default)]
+    pub lock_master_tone: bool,
+    #[serde(default)]
+    pub spectrum_style: SpectrumStyle,
+    #[serde(default)]
+    pub spectrum_tilt: SpectrumTilt,
+    #[serde(default = "default_spectrum_smoothing")]
+    pub spectrum_smoothing: f32,
+    #[serde(default = "default_true")]
+    pub show_freq_zones: bool,
 }
 
 impl Default for AppSettings {
@@ -97,6 +175,16 @@ impl Default for AppSettings {
             spectrum_source: SpectrumSource::Off,
             show_config_preview: false,
             eq_view_mode: EqViewMode::Parametric,
+            device_profiles: BTreeMap::new(),
+            auto_switch_device_profile: true,
+            graph_db_range: GraphDbRange::Standard15,
+            spectrum_peak_hold: true,
+            test_signal_kind: TestSignalKind::PinkNoise,
+            lock_master_tone: false,
+            spectrum_style: SpectrumStyle::SmoothGradient,
+            spectrum_tilt: SpectrumTilt::Pink3,
+            spectrum_smoothing: DEFAULT_SPECTRUM_SMOOTHING,
+            show_freq_zones: true,
         }
     }
 }
@@ -111,10 +199,57 @@ impl AppSettings {
         if !self.window_height.is_finite() || self.window_height < 520.0 {
             self.window_height = DEFAULT_WINDOW_HEIGHT;
         }
+        if !self.spectrum_smoothing.is_finite() {
+            self.spectrum_smoothing = DEFAULT_SPECTRUM_SMOOTHING;
+        } else {
+            self.spectrum_smoothing = self
+                .spectrum_smoothing
+                .clamp(MIN_SPECTRUM_SMOOTHING, MAX_SPECTRUM_SMOOTHING);
+        }
         if self.active_preset.trim().is_empty() {
             self.active_preset = "Flat".to_string();
         }
+        let cleaned_profiles: BTreeMap<String, String> = self
+            .device_profiles
+            .into_iter()
+            .filter_map(|(dev, preset)| {
+                let k = dev.trim();
+                let v = preset.trim();
+                if k.is_empty() || v.is_empty() {
+                    None
+                } else {
+                    Some((k.to_string(), v.to_string()))
+                }
+            })
+            .collect();
+        self.device_profiles = cleaned_profiles;
         self
+    }
+
+    pub fn bind_device_profile(
+        &mut self,
+        device_id: impl Into<String>,
+        preset_name: impl Into<String>,
+    ) {
+        let dev = device_id.into();
+        let preset = preset_name.into();
+        let dev_trimmed = dev.trim();
+        let preset_trimmed = preset.trim();
+        if !dev_trimmed.is_empty() && !preset_trimmed.is_empty() {
+            self.device_profiles
+                .insert(dev_trimmed.to_string(), preset_trimmed.to_string());
+        }
+    }
+
+    pub fn unbind_device_profile(&mut self, device_id: &str) -> bool {
+        self.device_profiles.remove(device_id.trim()).is_some()
+    }
+
+    #[must_use]
+    pub fn profile_for_device(&self, device_id: &str) -> Option<&str> {
+        self.device_profiles
+            .get(device_id.trim())
+            .map(String::as_str)
     }
 }
 
@@ -362,5 +497,160 @@ eq_view_mode = "Parametric"
             let loaded = store.load();
             assert_eq!(loaded.theme, theme, "theme roundtrip failed for {theme:?}");
         }
+    }
+
+    #[test]
+    fn v0_2_fields_roundtrip_and_legacy_toml_migrates_cleanly() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("settings.toml");
+
+        // Legacy v0.1.x TOML without any v0.2.0 fields
+        let legacy = r#"
+language = "En"
+theme = "DarkStudio"
+active_preset = "Flat"
+window_width = 1100.0
+window_height = 680.0
+auto_apply_to_system = false
+spectrum_source = "Off"
+show_config_preview = false
+eq_view_mode = "Parametric"
+"#;
+        fs::write(&path, legacy).expect("write legacy settings");
+        let store = SettingsStore::new(path);
+        let migrated = store.load();
+        assert!(migrated.device_profiles.is_empty());
+        assert!(migrated.auto_switch_device_profile);
+        assert_eq!(migrated.graph_db_range, GraphDbRange::Standard15);
+        assert!(migrated.spectrum_peak_hold);
+        assert_eq!(migrated.test_signal_kind, TestSignalKind::PinkNoise);
+        assert_eq!(migrated.eq.balance, 0.0);
+        assert!(!migrated.lock_master_tone);
+        assert_eq!(migrated.eq.tone_bass_db, 0.0);
+        assert_eq!(migrated.eq.tone_treble_db, 0.0);
+        assert_eq!(migrated.eq.tone_tilt_db, 0.0);
+
+        // Save all new v0.2.0 fields + device profile bindings
+        let mut custom = AppSettings {
+            auto_switch_device_profile: false,
+            graph_db_range: GraphDbRange::Precision6,
+            spectrum_peak_hold: false,
+            test_signal_kind: TestSignalKind::WhiteNoise,
+            lock_master_tone: true,
+            ..AppSettings::default()
+        };
+        custom.eq.set_balance(-0.35);
+        custom.eq.set_tone_bass(3.5);
+        custom.eq.set_tone_treble(-1.5);
+        custom.eq.set_tone_tilt(2.0);
+        custom.bind_device_profile("alsa_output.usb-dac.stereo", "Studio Shelf Tilt");
+        custom.bind_device_profile("   ", "Ignored");
+        custom.bind_device_profile("valid_dev", "   ");
+        custom
+            .device_profiles
+            .insert("".to_string(), "BlankKey".to_string());
+
+        assert_eq!(
+            custom.profile_for_device("alsa_output.usb-dac.stereo"),
+            Some("Studio Shelf Tilt")
+        );
+
+        store.save(&custom).expect("save v0.2 settings");
+        let reloaded = store.load();
+        assert!(!reloaded.auto_switch_device_profile);
+        assert_eq!(reloaded.graph_db_range, GraphDbRange::Precision6);
+        assert!(!reloaded.spectrum_peak_hold);
+        assert_eq!(reloaded.test_signal_kind, TestSignalKind::WhiteNoise);
+        assert!((reloaded.eq.balance - (-0.35)).abs() < 1e-5);
+        assert!(reloaded.lock_master_tone);
+        assert!((reloaded.eq.tone_bass_db - 3.5).abs() < 1e-5);
+        assert!((reloaded.eq.tone_treble_db - (-1.5)).abs() < 1e-5);
+        assert!((reloaded.eq.tone_tilt_db - 2.0).abs() < 1e-5);
+        assert_eq!(reloaded.device_profiles.len(), 1);
+        assert_eq!(
+            reloaded.profile_for_device("alsa_output.usb-dac.stereo"),
+            Some("Studio Shelf Tilt")
+        );
+
+        let mut unbound = reloaded;
+        assert!(unbound.unbind_device_profile("alsa_output.usb-dac.stereo"));
+        assert!(!unbound.unbind_device_profile("alsa_output.usb-dac.stereo"));
+        assert!(
+            unbound
+                .profile_for_device("alsa_output.usb-dac.stereo")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn spectrum_visual_settings_migrate_cleanly_and_roundtrip() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("settings.toml");
+
+        // Legacy TOML missing spectrum_style, spectrum_tilt, spectrum_smoothing, show_freq_zones
+        let legacy = r#"
+language = "En"
+theme = "DarkStudio"
+active_preset = "Flat"
+window_width = 1100.0
+window_height = 680.0
+auto_apply_to_system = false
+spectrum_source = "DspTestSignal"
+show_config_preview = false
+eq_view_mode = "Parametric"
+"#;
+        fs::write(&path, legacy).expect("write legacy settings");
+        let store = SettingsStore::new(path);
+        let migrated = store.load();
+        assert_eq!(migrated.spectrum_style, SpectrumStyle::SmoothGradient);
+        assert_eq!(migrated.spectrum_tilt, SpectrumTilt::Pink3);
+        assert!((migrated.spectrum_smoothing - DEFAULT_SPECTRUM_SMOOTHING).abs() < 1e-6);
+        assert!(migrated.show_freq_zones);
+
+        // Verify tilt slopes
+        assert_eq!(SpectrumTilt::Flat0.db_per_octave(), 0.0);
+        assert_eq!(SpectrumTilt::Pink3.db_per_octave(), 3.0);
+        assert_eq!(SpectrumTilt::Studio45.db_per_octave(), 4.5);
+
+        // Roundtrip all styles, tilts, smoothing, and show_freq_zones = false
+        for style in SpectrumStyle::ALL {
+            for tilt in SpectrumTilt::ALL {
+                let settings = AppSettings {
+                    spectrum_style: style,
+                    spectrum_tilt: tilt,
+                    spectrum_smoothing: 0.35,
+                    show_freq_zones: false,
+                    ..AppSettings::default()
+                };
+                store.save(&settings).expect("save spectrum settings");
+                let loaded = store.load();
+                assert_eq!(loaded.spectrum_style, style);
+                assert_eq!(loaded.spectrum_tilt, tilt);
+                assert!((loaded.spectrum_smoothing - 0.35).abs() < 1e-6);
+                assert!(!loaded.show_freq_zones);
+            }
+        }
+
+        // Sanitization clamps out-of-range and non-finite smoothing
+        let low = AppSettings {
+            spectrum_smoothing: -5.0,
+            ..AppSettings::default()
+        }
+        .sanitized();
+        assert!((low.spectrum_smoothing - MIN_SPECTRUM_SMOOTHING).abs() < 1e-6);
+
+        let high = AppSettings {
+            spectrum_smoothing: 99.0,
+            ..AppSettings::default()
+        }
+        .sanitized();
+        assert!((high.spectrum_smoothing - MAX_SPECTRUM_SMOOTHING).abs() < 1e-6);
+
+        let nan = AppSettings {
+            spectrum_smoothing: f32::NAN,
+            ..AppSettings::default()
+        }
+        .sanitized();
+        assert!((nan.spectrum_smoothing - DEFAULT_SPECTRUM_SMOOTHING).abs() < 1e-6);
     }
 }

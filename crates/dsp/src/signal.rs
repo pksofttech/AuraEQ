@@ -1,15 +1,27 @@
 use std::f32::consts::TAU;
 
+use serde::{Deserialize, Serialize};
+
 use crate::params::{BAND_COUNT, BAND_FREQUENCIES};
 
 /// Explicitly labeled DSP test signal generator for unit testing and
 /// optional user-selected "DSP Test Signal" preview mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TestSignalKind {
     #[default]
     PinkNoise,
+    WhiteNoise,
     MultiTone,
     SineSweep,
+}
+
+impl TestSignalKind {
+    pub const ALL: [Self; 4] = [
+        Self::PinkNoise,
+        Self::WhiteNoise,
+        Self::MultiTone,
+        Self::SineSweep,
+    ];
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +151,11 @@ impl TestSignalGenerator {
             TestSignalKind::PinkNoise => {
                 let l = self.next_pink();
                 let r = self.next_pink();
+                (l, r)
+            }
+            TestSignalKind::WhiteNoise => {
+                let l = self.next_white() * 0.25;
+                let r = self.next_white() * 0.25;
                 (l, r)
             }
             TestSignalKind::MultiTone => {

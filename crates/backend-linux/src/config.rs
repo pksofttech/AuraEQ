@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use aura_audio_core::{AURA_SINK_NODE_NAME, AudioError, SafetyGuard};
 use aura_dsp::{
     BAND_COUNT, EqParameters, FilterKind, MAX_PREAMP_DB, MIN_PREAMP_DB, SHELF_DEFAULT_Q,
+    TONE_BASS_FREQ_HZ, TONE_TILT_FREQ_HZ, TONE_TILT_Q, TONE_TREBLE_FREQ_HZ,
 };
 
 /// Filename installed into `~/.config/pipewire/pipewire.conf.d/`.
@@ -86,6 +87,7 @@ pub(crate) const fn filter_kind_label(kind: FilterKind) -> &'static str {
 pub(crate) struct PipeWireTopology {
     pub hpf_active: bool,
     pub lpf_active: bool,
+    pub tone_active: bool,
     pub band_labels: [&'static str; BAND_COUNT],
 }
 
@@ -104,8 +106,14 @@ pub(crate) fn topology_for_params(params: &EqParameters) -> PipeWireTopology {
     PipeWireTopology {
         hpf_active: params.enabled && params.hpf_enabled,
         lpf_active: params.enabled && params.lpf_enabled,
+        tone_active: params.enabled && params.has_active_tone(),
         band_labels,
     }
+}
+
+#[inline]
+fn normalize_zero(value: f32) -> f32 {
+    if value == 0.0 { 0.0 } else { value }
 }
 
 /// Appends the `libpipewire-module-filter-chain` module block into `conf`.
@@ -116,7 +124,7 @@ fn append_filter_chain_module_block(
 ) {
     let preamp_linear = effective_preamp_linear(sanitized);
     let topology = topology_for_params(sanitized);
-    let mut chain: Vec<String> = Vec::with_capacity(BAND_COUNT + 3);
+    let mut chain: Vec<String> = Vec::with_capacity(BAND_COUNT + 7);
 
     conf.push_str("    { name = libpipewire-module-filter-chain\n");
     conf.push_str("        args = {\n");
@@ -202,6 +210,53 @@ fn append_filter_chain_module_block(
         chain.push(node_name);
     }
 
+    // Optional Master Tone layer (Bass / Treble / Tilt shelves)
+    if topology.tone_active {
+        let tone_nodes: [(&str, &str, f32, f32, f32); 4] = [
+            (
+                "tone_bass",
+                "bq_lowshelf",
+                TONE_BASS_FREQ_HZ,
+                SHELF_DEFAULT_Q,
+                normalize_zero(sanitized.tone_bass_db),
+            ),
+            (
+                "tone_treble",
+                "bq_highshelf",
+                TONE_TREBLE_FREQ_HZ,
+                SHELF_DEFAULT_Q,
+                normalize_zero(sanitized.tone_treble_db),
+            ),
+            (
+                "tone_tilt_low",
+                "bq_lowshelf",
+                TONE_TILT_FREQ_HZ,
+                TONE_TILT_Q,
+                normalize_zero(-sanitized.tone_tilt_db),
+            ),
+            (
+                "tone_tilt_high",
+                "bq_highshelf",
+                TONE_TILT_FREQ_HZ,
+                TONE_TILT_Q,
+                normalize_zero(sanitized.tone_tilt_db),
+            ),
+        ];
+
+        for (node_name, label, freq, q, gain) in tone_nodes {
+            let _ = writeln!(conf, "                    {{");
+            let _ = writeln!(conf, "                        type  = builtin");
+            let _ = writeln!(conf, "                        name  = {node_name}");
+            let _ = writeln!(conf, "                        label = {label}");
+            let _ = writeln!(
+                conf,
+                "                        control = {{ \"Freq\" = {freq:.1} \"Q\" = {q:.4} \"Gain\" = {gain:.2} }}"
+            );
+            let _ = writeln!(conf, "                    }}");
+            chain.push(node_name.to_string());
+        }
+    }
+
     conf.push_str("                ]\n");
     conf.push_str("                links = [\n");
     for pair in chain.windows(2) {
@@ -214,7 +269,11 @@ fn append_filter_chain_module_block(
     }
     conf.push_str("                ]\n");
     conf.push_str("                inputs  = [ \"preamp:In 1\" ]\n");
-    conf.push_str("                outputs = [ \"eq_band_10:Out\" ]\n");
+    if topology.tone_active {
+        conf.push_str("                outputs = [ \"tone_tilt_high:Out\" ]\n");
+    } else {
+        conf.push_str("                outputs = [ \"eq_band_10:Out\" ]\n");
+    }
     conf.push_str("            }\n");
     conf.push_str("            audio.channels = 2\n");
     conf.push_str("            audio.position = [ FL FR ]\n");
@@ -525,5 +584,49 @@ mod tests {
         let err = generate_standalone_filter_chain_conf(&params, Some("auraeq_sink"))
             .expect_err("standalone config must reject feedback loop targets");
         assert!(matches!(err, AudioError::FeedbackLoopDetected(_)));
+    }
+
+    #[test]
+    fn master_tone_appends_pipewire_shelf_nodes_and_tracks_topology() {
+        let flat = EqParameters::flat();
+        let flat_topo = topology_for_params(&flat);
+        assert!(!flat_topo.tone_active);
+        let flat_conf = generate_pipewire_filter_chain_conf(&flat, None).expect("flat config");
+        assert!(!flat_conf.contains("tone_bass"));
+        assert!(flat_conf.contains("outputs = [ \"eq_band_10:Out\" ]"));
+
+        let mut toned = EqParameters::flat();
+        toned.set_tone_bass(4.0);
+        toned.set_tone_treble(-2.0);
+        toned.set_tone_tilt(1.5);
+
+        let toned_topo = topology_for_params(&toned);
+        assert!(toned_topo.tone_active);
+        assert_ne!(flat_topo, toned_topo);
+
+        let toned_conf = generate_pipewire_filter_chain_conf(&toned, None).expect("toned config");
+        assert!(toned_conf.contains("name  = tone_bass\n                        label = bq_lowshelf\n                        control = { \"Freq\" = 105.0 \"Q\" = 0.7071 \"Gain\" = 4.00 }"));
+        assert!(toned_conf.contains("name  = tone_treble\n                        label = bq_highshelf\n                        control = { \"Freq\" = 6000.0 \"Q\" = 0.7071 \"Gain\" = -2.00 }"));
+        assert!(toned_conf.contains("name  = tone_tilt_low\n                        label = bq_lowshelf\n                        control = { \"Freq\" = 1000.0 \"Q\" = 0.5000 \"Gain\" = -1.50 }"));
+        assert!(toned_conf.contains("name  = tone_tilt_high\n                        label = bq_highshelf\n                        control = { \"Freq\" = 1000.0 \"Q\" = 0.5000 \"Gain\" = 1.50 }"));
+        assert!(toned_conf.contains("{ output = \"eq_band_10:Out\" input = \"tone_bass:In\" }"));
+        assert!(toned_conf.contains("{ output = \"tone_bass:Out\" input = \"tone_treble:In\" }"));
+        assert!(
+            toned_conf.contains("{ output = \"tone_treble:Out\" input = \"tone_tilt_low:In\" }")
+        );
+        assert!(
+            toned_conf.contains("{ output = \"tone_tilt_low:Out\" input = \"tone_tilt_high:In\" }")
+        );
+        assert!(toned_conf.contains("outputs = [ \"tone_tilt_high:Out\" ]"));
+
+        // Changing tone values while staying active keeps topology equal (allows live pw-cli updates)
+        let mut toned_tweaked = toned.clone();
+        toned_tweaked.set_tone_bass(6.0);
+        assert_eq!(toned_topo, topology_for_params(&toned_tweaked));
+
+        // Bypassing disables tone_active topology
+        let mut bypassed = toned;
+        bypassed.enabled = false;
+        assert!(!topology_for_params(&bypassed).tone_active);
     }
 }

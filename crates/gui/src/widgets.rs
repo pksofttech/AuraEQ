@@ -553,17 +553,25 @@ pub struct PeakMeterLabels<'a> {
     pub headroom: &'a str,
 }
 
-/// Stereo Peak & Headroom meter displaying Left/Right dBFS levels (`-60..0 dB`) with peak-hold bars,
-/// clip warning badge, and recommended auto-headroom offset.
-#[allow(clippy::too_many_arguments)]
+/// Instantaneous stereo peak, RMS, peak-hold, and headroom snapshot for [`peak_meter`].
+#[derive(Debug, Clone, Copy)]
+pub struct StereoMeterLevels {
+    pub peak_left_db: f32,
+    pub peak_right_db: f32,
+    pub rms_left_db: f32,
+    pub rms_right_db: f32,
+    pub hold_left_db: f32,
+    pub hold_right_db: f32,
+    pub clipped: bool,
+    pub headroom_db: f32,
+}
+
+/// Stereo Peak + RMS & Headroom meter displaying Left/Right dBFS levels (`-60..0 dB`) with
+/// translucent peak envelope, solid RMS inner fill, peak-hold bars, clip warning badge,
+/// and recommended auto-headroom offset.
 pub fn peak_meter(
     ui: &mut Ui,
-    peak_l_db: f32,
-    peak_r_db: f32,
-    peak_hold_l_db: f32,
-    peak_hold_r_db: f32,
-    clipped: bool,
-    headroom_db: f32,
+    levels: StereoMeterLevels,
     labels: PeakMeterLabels<'_>,
     palette: &ThemePalette,
 ) {
@@ -578,7 +586,7 @@ pub fn peak_meter(
                     .color(palette.text_muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if clipped {
+                if levels.clipped {
                     let (badge_rect, _) = ui.allocate_exact_size(vec2(38.0, 15.0), Sense::hover());
                     ui.painter()
                         .rect_filled(badge_rect, CornerRadius::same(4), palette.danger);
@@ -593,17 +601,31 @@ pub fn peak_meter(
             });
         });
 
-        draw_meter_bar(ui, labels.left, peak_l_db, peak_hold_l_db, palette);
-        draw_meter_bar(ui, labels.right, peak_r_db, peak_hold_r_db, palette);
+        draw_meter_bar(
+            ui,
+            labels.left,
+            levels.peak_left_db,
+            levels.rms_left_db,
+            levels.hold_left_db,
+            palette,
+        );
+        draw_meter_bar(
+            ui,
+            labels.right,
+            levels.peak_right_db,
+            levels.rms_right_db,
+            levels.hold_right_db,
+            palette,
+        );
         ui.add_space(1.0);
 
-        let headroom_color = if headroom_db < -0.05 {
+        let headroom_color = if levels.headroom_db < -0.05 {
             palette.warning
         } else {
             palette.text_muted
         };
         ui.label(
-            egui::RichText::new(format!("{}: {:.1} dB", labels.headroom, headroom_db))
+            egui::RichText::new(format!("{}: {:.1} dB", labels.headroom, levels.headroom_db))
                 .size(10.5)
                 .monospace()
                 .color(headroom_color),
@@ -615,11 +637,12 @@ fn draw_meter_bar(
     ui: &mut Ui,
     channel_label: &str,
     peak_db: f32,
+    rms_db: f32,
     hold_db: f32,
     palette: &ThemePalette,
 ) {
     let width = ui.available_width().max(80.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 12.0), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -651,31 +674,42 @@ fn draw_meter_bar(
     let warn_start = 48.0 / 60.0; // -12 dB
     let danger_start = 57.0 / 60.0; // -3 dB
 
-    // Map [-60 dB .. 0 dB] -> [0.0 .. 1.0]
-    let norm = ((peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
-    if norm > 0.005 {
-        let fill_w = inner.width() * norm;
-
-        let draw_segment = |seg_lo: f32, seg_hi: f32, color: Color32| {
-            let start = seg_lo.min(norm);
-            let end = seg_hi.min(norm);
+    let draw_zone_fill = |level_norm: f32, alpha: u8| {
+        if level_norm <= 0.005 || inner.width() * level_norm <= 0.5 {
+            return;
+        }
+        let draw_segment = |seg_lo: f32, seg_hi: f32, base_color: Color32| {
+            let start = seg_lo.min(level_norm);
+            let end = seg_hi.min(level_norm);
             if end > start {
                 let seg_rect = Rect::from_min_max(
                     pos2(inner.left() + inner.width() * start, inner.top()),
                     pos2(inner.left() + inner.width() * end, inner.bottom()),
                 );
+                let color = if alpha == 255 {
+                    base_color
+                } else {
+                    theme::with_alpha(base_color, alpha)
+                };
                 painter.rect_filled(seg_rect, CornerRadius::same(2), color);
             }
         };
 
-        if fill_w > 0.5 {
-            draw_segment(0.0, warn_start, palette.primary);
-            draw_segment(warn_start, danger_start, palette.warning);
-            draw_segment(danger_start, 1.0, palette.danger);
-        }
-    }
+        draw_segment(0.0, warn_start, palette.primary);
+        draw_segment(warn_start, danger_start, palette.warning);
+        draw_segment(danger_start, 1.0, palette.danger);
+    };
 
-    // Crisp 2.0 px vertical peak-hold indicator bar colored by zone
+    // Map [-60 dB .. 0 dB] -> [0.0 .. 1.0]
+    // 1. Translucent Peak envelope
+    let peak_norm = ((peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
+    draw_zone_fill(peak_norm, 110);
+
+    // 2. Solid RMS inner fill overlaid on top
+    let rms_norm = ((rms_db + 60.0) / 60.0).clamp(0.0, 1.0);
+    draw_zone_fill(rms_norm, 255);
+
+    // 3. Crisp 2.0 px vertical peak-hold indicator bar colored by zone
     let hold_norm = ((hold_db + 60.0) / 60.0).clamp(0.0, 1.0);
     if hold_norm > 0.01 {
         let hold_color = if hold_norm >= danger_start {
@@ -695,4 +729,10 @@ fn draw_meter_bar(
         );
         painter.rect_filled(hold_rect, CornerRadius::same(1), hold_color);
     }
+
+    response.on_hover_text(format!(
+        "{channel_label} • Peak: {:.1} dBFS • RMS: {:.1} dBFS",
+        peak_db.max(-120.0),
+        rms_db.max(-120.0),
+    ));
 }

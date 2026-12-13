@@ -86,6 +86,32 @@ mod tests {
         let err =
             SafetyGuard::validate_params(&neg_inf_lpf).expect_err("Inf lpf_freq_hz should fail");
         assert!(matches!(err, AudioError::ConfigError(_)));
+
+        let mut nan_balance = EqParameters::flat();
+        nan_balance.balance = f32::NAN;
+        let err = SafetyGuard::validate_params(&nan_balance).expect_err("NaN balance should fail");
+        assert!(matches!(err, AudioError::ConfigError(_)));
+
+        let mut nan_bass = EqParameters::flat();
+        nan_bass.tone_bass_db = f32::NAN;
+        assert!(matches!(
+            SafetyGuard::validate_params(&nan_bass),
+            Err(AudioError::ConfigError(_))
+        ));
+
+        let mut inf_treble = EqParameters::flat();
+        inf_treble.tone_treble_db = f32::INFINITY;
+        assert!(matches!(
+            SafetyGuard::validate_params(&inf_treble),
+            Err(AudioError::ConfigError(_))
+        ));
+
+        let mut neg_inf_tilt = EqParameters::flat();
+        neg_inf_tilt.tone_tilt_db = f32::NEG_INFINITY;
+        assert!(matches!(
+            SafetyGuard::validate_params(&neg_inf_tilt),
+            Err(AudioError::ConfigError(_))
+        ));
     }
 
     #[test]

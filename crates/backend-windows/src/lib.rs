@@ -149,10 +149,10 @@ impl EqualizerApoBackend {
         self.last_backup.as_ref()
     }
 
-    /// Scans `backup_dir` for backup manifests and returns the most recent valid [`ConfigBackup`].
-    pub fn load_latest_backup(&self) -> Result<Option<ConfigBackup>, AudioError> {
+    /// Scans `backup_dir` for valid backup manifests and returns them sorted newest-first.
+    pub fn list_persisted_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
         if !self.backup_dir.exists() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
 
         let entries = fs::read_dir(&self.backup_dir).map_err(|err| {
@@ -205,7 +205,12 @@ impl EqualizerApoBackend {
                 .then_with(|| b.id.cmp(&a.id))
         });
 
-        Ok(backups.into_iter().next())
+        Ok(backups)
+    }
+
+    /// Scans `backup_dir` for backup manifests and returns the most recent valid [`ConfigBackup`].
+    pub fn load_latest_backup(&self) -> Result<Option<ConfigBackup>, AudioError> {
+        Ok(self.list_persisted_backups()?.into_iter().next())
     }
 
     fn main_config_path(&self) -> PathBuf {
@@ -517,6 +522,10 @@ impl AudioBackend for EqualizerApoBackend {
         self.bypassed = bypassed;
         Ok(())
     }
+
+    fn list_backups(&self) -> Result<Vec<ConfigBackup>, AudioError> {
+        self.list_persisted_backups()
+    }
 }
 
 #[cfg(test)]
@@ -709,5 +718,32 @@ mod tests {
         {
             assert!(backend.is_available());
         }
+    }
+
+    #[test]
+    fn list_persisted_backups_returns_newest_first_and_skips_corrupt() {
+        let apo_dir = TempDir::new().expect("temp apo dir");
+        let backup_dir = TempDir::new().expect("temp backup dir");
+
+        let mut backend = EqualizerApoBackend::with_paths(
+            apo_dir.path().to_path_buf(),
+            backup_dir.path().to_path_buf(),
+        );
+        assert!(backend.list_backups().expect("empty dir").is_empty());
+
+        let b1 = backend.backup_system_config().expect("backup 1");
+        let b2 = backend.backup_system_config().expect("backup 2");
+        let b3 = backend.backup_system_config().expect("backup 3");
+
+        let corrupt = backup_dir.path().join("broken-manifest");
+        fs::create_dir_all(&corrupt).unwrap();
+        fs::write(corrupt.join(BACKUP_MANIFEST_FILENAME), "invalid json").unwrap();
+
+        let listed = backend.list_backups().expect("list_backups");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].id, b3.id);
+        assert_eq!(listed[1].id, b2.id);
+        assert_eq!(listed[2].id, b1.id);
+        assert_eq!(backend.load_latest_backup().unwrap(), Some(b3));
     }
 }
