@@ -105,6 +105,13 @@ pub struct Texts {
     pub status_ab_switched: &'static str,
     pub status_ab_copied: &'static str,
     pub status_band_reset: &'static str,
+    pub theme_label: &'static str,
+    pub theme_tooltip: &'static str,
+    pub theme_dark_studio: &'static str,
+    pub theme_studio_light: &'static str,
+    pub theme_midnight_console: &'static str,
+    pub theme_analog_warm: &'static str,
+    pub theme_system: &'static str,
 }
 
 const EN_TEXTS: Texts = Texts {
@@ -208,6 +215,13 @@ const EN_TEXTS: Texts = Texts {
     status_ab_switched: "Switched comparison slot",
     status_ab_copied: "Copied EQ curve to comparison slot",
     status_band_reset: "Reset selected band to defaults",
+    theme_label: "Theme",
+    theme_tooltip: "Switch application color theme",
+    theme_dark_studio: "Dark Studio",
+    theme_studio_light: "Studio Light",
+    theme_midnight_console: "Midnight",
+    theme_analog_warm: "Analog Warm",
+    theme_system: "System",
 };
 
 const TH_TEXTS: Texts = Texts {
@@ -311,6 +325,13 @@ const TH_TEXTS: Texts = Texts {
     status_ab_switched: "สลับสล็อตเปรียบเทียบแล้ว",
     status_ab_copied: "คัดลอกค่า EQ ไปยังอีกสล็อตแล้ว",
     status_band_reset: "รีเซ็ตแบนด์ที่เลือกเป็นค่าเริ่มต้นแล้ว",
+    theme_label: "ธีม",
+    theme_tooltip: "เปลี่ยนธีมสีของโปรแกรม",
+    theme_dark_studio: "สตูดิโอมืด",
+    theme_studio_light: "สตูดิโอสว่าง",
+    theme_midnight_console: "มิดไนท์",
+    theme_analog_warm: "แอนะล็อกอุ่น",
+    theme_system: "ตามระบบ",
 };
 
 /// Returns the localized UI text bundle for the chosen language.

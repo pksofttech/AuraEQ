@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "aura-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-audio-core",
  "aura-backend-linux",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "aura-audio-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-dsp",
  "chrono",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "aura-backend-linux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-audio-core",
  "aura-dsp",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "aura-backend-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-audio-core",
  "aura-dsp",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "aura-dsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustfft",
  "serde",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "aura-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-audio-core",
  "aura-dsp",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "aura-presets"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-dsp",
  "directories",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "aura-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aura-dsp",
  "directories",

@@ -6,7 +6,7 @@ use egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use crate::theme;
+use crate::theme::{self, ThemePalette};
 
 const FADER_TICKS_DB: [f32; 7] = [15.0, 10.0, 5.0, 0.0, -5.0, -10.0, -15.0];
 
@@ -34,6 +34,7 @@ pub fn vertical_fader(
     label: &str,
     accent_color: Color32,
     enabled: bool,
+    palette: &ThemePalette,
 ) -> Response {
     let col_width = ui.available_width().clamp(40.0, 88.0);
     let total_height = ui.available_height().clamp(76.0, 320.0);
@@ -96,15 +97,15 @@ pub fn vertical_fader(
         let active_accent = if enabled {
             accent_color
         } else {
-            Color32::from_rgb(0x64, 0x74, 0x8B)
+            palette.disabled
         };
 
         // Top numeric readout
         let readout_text = format_db_value(*value);
         let readout_color = if !enabled || value.abs() < 0.05 {
-            theme::TEXT_MUTED
+            palette.text_muted
         } else {
-            theme::TEXT_PRIMARY
+            palette.text_primary
         };
         painter.text(
             pos2(center_x, outer_rect.top() + readout_h * 0.5),
@@ -129,9 +130,9 @@ pub fn vertical_fader(
             let is_zero = tick.abs() < 0.01;
             let tick_len = if is_zero { 8.0 } else { 4.5 };
             let tick_color = if is_zero {
-                Color32::from_rgb(0x47, 0x55, 0x69)
+                palette.grid_zero
             } else {
-                theme::BORDER_SUBTLE
+                palette.border_subtle
             };
             let stroke = Stroke::new(if is_zero { 1.4 } else { 1.0 }, tick_color);
             painter.line_segment(
@@ -158,8 +159,8 @@ pub fn vertical_fader(
         painter.rect(
             slot_rect,
             CornerRadius::same(4),
-            theme::BG_MAIN,
-            Stroke::new(1.0, theme::BORDER_SUBTLE),
+            palette.bg_main,
+            Stroke::new(1.0, palette.border_subtle),
             StrokeKind::Inside,
         );
 
@@ -170,7 +171,7 @@ pub fn vertical_fader(
                 pos2(slot_rect.left() + 1.0, zero_y),
                 pos2(slot_rect.right() - 1.0, zero_y),
             ],
-            Stroke::new(1.2, Color32::from_rgb(0x52, 0x5E, 0x76)),
+            Stroke::new(1.2, palette.border_strong),
         );
 
         // Active colored fill bar growing from 0 dB toward thumb
@@ -191,21 +192,17 @@ pub fn vertical_fader(
         let thumb_rect = Rect::from_center_size(pos2(center_x, thumb_y), vec2(thumb_w, thumb_h));
 
         if response.hovered() || response.dragged() {
-            let glow_color = Color32::from_rgba_unmultiplied(
-                active_accent.r(),
-                active_accent.g(),
-                active_accent.b(),
-                if response.dragged() { 75 } else { 42 },
-            );
+            let glow_color =
+                theme::with_alpha(active_accent, if response.dragged() { 75 } else { 42 });
             painter.rect_filled(thumb_rect.expand(3.0), CornerRadius::same(7), glow_color);
         }
 
         let thumb_fill = if response.dragged() {
-            Color32::from_rgb(0x2B, 0x33, 0x47)
+            palette.bg_active
         } else if response.hovered() {
-            Color32::from_rgb(0x26, 0x2D, 0x3F)
+            palette.bg_hover
         } else {
-            theme::BG_ELEVATED
+            palette.bg_elevated
         };
 
         let thumb_stroke = Stroke::new(
@@ -217,7 +214,7 @@ pub fn vertical_fader(
             if response.hovered() || response.dragged() || value.abs() >= 0.05 {
                 active_accent
             } else {
-                Color32::from_rgb(0x47, 0x55, 0x69)
+                palette.border_strong
             },
         );
 
@@ -245,9 +242,9 @@ pub fn vertical_fader(
             label,
             FontId::proportional(12.0),
             if enabled {
-                theme::TEXT_PRIMARY
+                palette.text_primary
             } else {
-                theme::TEXT_MUTED
+                palette.text_muted
             },
         );
     }
@@ -271,6 +268,7 @@ pub fn rotary_knob(
     accent_color: Color32,
     enabled: bool,
     diameter: f32,
+    palette: &ThemePalette,
 ) -> Response {
     let dial_d = diameter.max(36.0);
     let total_w = dial_d.max(58.0);
@@ -352,7 +350,7 @@ pub fn rotary_knob(
         let active_accent = if enabled {
             accent_color
         } else {
-            Color32::from_rgb(0x64, 0x74, 0x8B)
+            palette.disabled
         };
 
         // Top parameter label (15 px band)
@@ -362,9 +360,9 @@ pub fn rotary_knob(
             label,
             FontId::proportional(11.0),
             if enabled {
-                theme::TEXT_MUTED
+                palette.text_muted
             } else {
-                Color32::from_rgb(0x64, 0x74, 0x8B)
+                palette.disabled
             },
         );
 
@@ -380,7 +378,7 @@ pub fn rotary_knob(
         let track_pts = build_arc_points(dial_center, arc_radius, start_angle, end_angle, 28);
         painter.add(Shape::line(
             track_pts,
-            Stroke::new(3.0, theme::BORDER_SUBTLE),
+            Stroke::new(3.0, palette.border_subtle),
         ));
 
         // Active value arc (bipolar around 0.0 when min < 0 < max, else from start_angle)
@@ -406,29 +404,24 @@ pub fn rotary_knob(
             painter.circle_filled(
                 dial_center,
                 dial_radius + 2.5,
-                Color32::from_rgba_unmultiplied(
-                    active_accent.r(),
-                    active_accent.g(),
-                    active_accent.b(),
-                    if response.dragged() { 55 } else { 32 },
-                ),
+                theme::with_alpha(active_accent, if response.dragged() { 55 } else { 32 }),
             );
         }
 
-        // Recessed dark dial circle
+        // Recessed dial circle
         let dial_fill = if !enabled {
-            theme::BG_MAIN
+            palette.bg_main
         } else if response.dragged() {
-            Color32::from_rgb(0x28, 0x30, 0x42)
+            palette.bg_active
         } else if response.hovered() {
-            Color32::from_rgb(0x25, 0x2C, 0x3D)
+            palette.bg_hover
         } else {
-            theme::BG_ELEVATED
+            palette.bg_elevated
         };
         let dial_border = if is_hot {
             Stroke::new(1.5, active_accent)
         } else {
-            Stroke::new(1.0, theme::BORDER_SUBTLE)
+            Stroke::new(1.0, palette.border_subtle)
         };
         painter.circle(dial_center, dial_radius, dial_fill, dial_border);
 
@@ -437,7 +430,7 @@ pub fn rotary_knob(
         let p0 = dial_center + dir * (dial_radius * 0.35);
         let p1 = dial_center + dir * (dial_radius * 0.88);
         painter.line_segment([p0, p1], Stroke::new(2.0, active_accent));
-        painter.circle_filled(dial_center, 1.8, theme::BORDER_SUBTLE);
+        painter.circle_filled(dial_center, 1.8, palette.border_subtle);
 
         // Bottom monospace readout (16 px band)
         painter.text(
@@ -446,9 +439,9 @@ pub fn rotary_knob(
             readout,
             FontId::monospace(11.0),
             if enabled {
-                theme::TEXT_PRIMARY
+                palette.text_primary
             } else {
-                theme::TEXT_MUTED
+                palette.text_muted
             },
         );
     }
@@ -479,7 +472,13 @@ fn build_arc_points(
 
 /// Custom pill-shaped Power / Bypass toggle with an illuminated status LED.
 /// Returns `true` if the user clicked the toggle.
-pub fn power_toggle(ui: &mut Ui, enabled: &mut bool, label_on: &str, label_off: &str) -> bool {
+pub fn power_toggle(
+    ui: &mut Ui,
+    enabled: &mut bool,
+    label_on: &str,
+    label_off: &str,
+    palette: &ThemePalette,
+) -> bool {
     let label = if *enabled { label_on } else { label_off };
     let desired_size = vec2(114.0, 28.0);
     let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
@@ -494,22 +493,26 @@ pub fn power_toggle(ui: &mut Ui, enabled: &mut bool, label_on: &str, label_off: 
         let painter = ui.painter();
         let (bg, border, led_color, text_color) = if *enabled {
             (
-                Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 36),
-                theme::PRIMARY,
-                theme::PRIMARY,
-                theme::TEXT_PRIMARY,
+                theme::with_alpha(palette.primary, 36),
+                palette.primary,
+                palette.primary,
+                palette.text_primary,
             )
         } else {
             (
-                theme::BG_ELEVATED,
-                theme::BORDER_SUBTLE,
-                theme::WARNING,
-                theme::TEXT_MUTED,
+                palette.bg_elevated,
+                palette.border_subtle,
+                palette.warning,
+                palette.text_muted,
             )
         };
 
         let fill = if response.hovered() {
-            bg.linear_multiply(1.2)
+            if *enabled {
+                theme::with_alpha(palette.primary, 52)
+            } else {
+                palette.bg_hover
+            }
         } else {
             bg
         };
@@ -524,11 +527,7 @@ pub fn power_toggle(ui: &mut Ui, enabled: &mut bool, label_on: &str, label_off: 
 
         let led_center = pos2(rect.left() + 14.0, rect.center().y);
         if *enabled {
-            painter.circle_filled(
-                led_center,
-                6.5,
-                Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 65),
-            );
+            painter.circle_filled(led_center, 6.5, theme::with_alpha(palette.primary, 65));
         }
         painter.circle_filled(led_center, 4.0, led_color);
 
@@ -566,6 +565,7 @@ pub fn peak_meter(
     clipped: bool,
     headroom_db: f32,
     labels: PeakMeterLabels<'_>,
+    palette: &ThemePalette,
 ) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -575,13 +575,13 @@ pub fn peak_meter(
             ui.label(
                 egui::RichText::new(labels.title)
                     .size(11.0)
-                    .color(theme::TEXT_MUTED),
+                    .color(palette.text_muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if clipped {
                     let (badge_rect, _) = ui.allocate_exact_size(vec2(38.0, 15.0), Sense::hover());
                     ui.painter()
-                        .rect_filled(badge_rect, CornerRadius::same(4), theme::DANGER);
+                        .rect_filled(badge_rect, CornerRadius::same(4), palette.danger);
                     ui.painter().text(
                         badge_rect.center(),
                         Align2::CENTER_CENTER,
@@ -593,14 +593,14 @@ pub fn peak_meter(
             });
         });
 
-        draw_meter_bar(ui, labels.left, peak_l_db, peak_hold_l_db);
-        draw_meter_bar(ui, labels.right, peak_r_db, peak_hold_r_db);
+        draw_meter_bar(ui, labels.left, peak_l_db, peak_hold_l_db, palette);
+        draw_meter_bar(ui, labels.right, peak_r_db, peak_hold_r_db, palette);
         ui.add_space(1.0);
 
         let headroom_color = if headroom_db < -0.05 {
-            theme::WARNING
+            palette.warning
         } else {
-            theme::TEXT_MUTED
+            palette.text_muted
         };
         ui.label(
             egui::RichText::new(format!("{}: {:.1} dB", labels.headroom, headroom_db))
@@ -611,7 +611,13 @@ pub fn peak_meter(
     });
 }
 
-fn draw_meter_bar(ui: &mut Ui, channel_label: &str, peak_db: f32, hold_db: f32) {
+fn draw_meter_bar(
+    ui: &mut Ui,
+    channel_label: &str,
+    peak_db: f32,
+    hold_db: f32,
+    palette: &ThemePalette,
+) {
     let width = ui.available_width().max(80.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), Sense::hover());
     if !ui.is_rect_visible(rect) {
@@ -625,7 +631,7 @@ fn draw_meter_bar(ui: &mut Ui, channel_label: &str, peak_db: f32, hold_db: f32) 
         Align2::LEFT_CENTER,
         channel_label,
         FontId::monospace(10.0),
-        theme::TEXT_MUTED,
+        palette.text_muted,
     );
 
     let bar_rect = Rect::from_min_max(
@@ -635,8 +641,8 @@ fn draw_meter_bar(ui: &mut Ui, channel_label: &str, peak_db: f32, hold_db: f32) 
     painter.rect(
         bar_rect,
         CornerRadius::same(3),
-        theme::BG_MAIN,
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        palette.bg_main,
+        Stroke::new(1.0, palette.border_subtle),
         StrokeKind::Inside,
     );
 
@@ -663,9 +669,9 @@ fn draw_meter_bar(ui: &mut Ui, channel_label: &str, peak_db: f32, hold_db: f32) 
         };
 
         if fill_w > 0.5 {
-            draw_segment(0.0, warn_start, theme::PRIMARY);
-            draw_segment(warn_start, danger_start, theme::WARNING);
-            draw_segment(danger_start, 1.0, theme::DANGER);
+            draw_segment(0.0, warn_start, palette.primary);
+            draw_segment(warn_start, danger_start, palette.warning);
+            draw_segment(danger_start, 1.0, palette.danger);
         }
     }
 
@@ -673,11 +679,11 @@ fn draw_meter_bar(ui: &mut Ui, channel_label: &str, peak_db: f32, hold_db: f32) 
     let hold_norm = ((hold_db + 60.0) / 60.0).clamp(0.0, 1.0);
     if hold_norm > 0.01 {
         let hold_color = if hold_norm >= danger_start {
-            theme::DANGER
+            palette.danger
         } else if hold_norm >= warn_start {
-            theme::WARNING
+            palette.warning
         } else {
-            theme::PRIMARY
+            palette.primary
         };
         let hold_x = (inner.left() + inner.width() * hold_norm).clamp(
             inner.left() + 1.0,

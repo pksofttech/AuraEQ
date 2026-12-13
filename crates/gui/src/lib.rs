@@ -134,7 +134,7 @@ fn should_prefer_x11_from_env() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use aura_settings::Language;
+    use aura_settings::{AppTheme, Language};
     use egui::Color32;
 
     use super::*;
@@ -253,6 +253,13 @@ mod tests {
                 t.status_ab_switched,
                 t.status_ab_copied,
                 t.status_band_reset,
+                t.theme_label,
+                t.theme_tooltip,
+                t.theme_dark_studio,
+                t.theme_studio_light,
+                t.theme_midnight_console,
+                t.theme_analog_warm,
+                t.theme_system,
             ];
             for value in fields {
                 assert!(
@@ -264,6 +271,41 @@ mod tests {
         assert_ne!(
             i18n::texts(Language::En).apply_to_system,
             i18n::texts(Language::Th).apply_to_system
+        );
+    }
+
+    #[test]
+    fn all_app_themes_have_valid_contrast_and_dark_flags() {
+        for app_theme in AppTheme::ALL {
+            let p = theme::palette_for(app_theme);
+            match app_theme {
+                AppTheme::DarkStudio
+                | AppTheme::MidnightConsole
+                | AppTheme::AnalogWarm
+                | AppTheme::System => assert!(p.is_dark, "{app_theme:?} must be dark"),
+                AppTheme::StudioLight => assert!(!p.is_dark, "StudioLight must be light"),
+            }
+            assert_ne!(
+                p.text_primary, p.bg_main,
+                "text_primary must contrast with bg_main for {app_theme:?}"
+            );
+            assert_ne!(
+                p.text_primary, p.bg_panel,
+                "text_primary must contrast with bg_panel for {app_theme:?}"
+            );
+            assert_ne!(
+                p.primary_text, p.primary,
+                "primary_text must contrast with primary for {app_theme:?}"
+            );
+        }
+
+        assert_eq!(
+            theme::resolve_theme(AppTheme::System, Some(egui::Theme::Light)),
+            AppTheme::StudioLight
+        );
+        assert_eq!(
+            theme::resolve_theme(AppTheme::System, Some(egui::Theme::Dark)),
+            AppTheme::DarkStudio
         );
     }
 

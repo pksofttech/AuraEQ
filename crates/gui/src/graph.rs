@@ -11,7 +11,7 @@ use egui::{
 };
 
 use crate::i18n::Texts;
-use crate::theme;
+use crate::theme::{self, ThemePalette};
 use crate::widgets::format_db_value;
 
 const GRAPH_MIN_HZ: f32 = 20.0;
@@ -66,6 +66,7 @@ pub fn frequency_response_graph(
     parametric_mode: bool,
     enabled: bool,
     texts: &Texts,
+    palette: &ThemePalette,
 ) -> Option<GraphAction> {
     let available = ui.available_size();
     let desired = vec2(available.x.max(240.0), available.y.clamp(108.0, 320.0));
@@ -79,8 +80,8 @@ pub fn frequency_response_graph(
     painter.rect(
         outer_rect,
         CornerRadius::same(8),
-        theme::BG_MAIN,
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        palette.bg_main,
+        Stroke::new(1.0, palette.border_subtle),
         StrokeKind::Inside,
     );
 
@@ -127,9 +128,9 @@ pub fn frequency_response_graph(
         let y = db_to_y(db);
         let is_zero = db.abs() < 0.01;
         let line_color = if is_zero {
-            Color32::from_rgb(0x47, 0x55, 0x69)
+            palette.grid_zero
         } else {
-            Color32::from_rgba_unmultiplied(0x2C, 0x33, 0x45, 160)
+            palette.grid_line
         };
         painter.line_segment(
             [pos2(plot_rect.left(), y), pos2(plot_rect.right(), y)],
@@ -147,9 +148,9 @@ pub fn frequency_response_graph(
             label,
             FontId::monospace(10.0),
             if is_zero {
-                theme::TEXT_PRIMARY
+                palette.text_primary
             } else {
-                theme::TEXT_MUTED
+                palette.text_muted
             },
         );
     }
@@ -159,14 +160,14 @@ pub fn frequency_response_graph(
         let x = freq_to_x(freq);
         painter.line_segment(
             [pos2(x, plot_rect.top()), pos2(x, plot_rect.bottom())],
-            Stroke::new(0.8, Color32::from_rgba_unmultiplied(0x2C, 0x33, 0x45, 145)),
+            Stroke::new(0.8, palette.grid_line),
         );
         painter.text(
             pos2(x, plot_rect.bottom() + 10.0),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(10.5),
-            theme::TEXT_MUTED,
+            palette.text_muted,
         );
     }
 
@@ -188,22 +189,25 @@ pub fn frequency_response_graph(
 
         if spec_points.len() >= 2 {
             let fill_mesh =
-                build_baseline_strip_mesh(&spec_points, plot_rect.bottom(), theme::SECONDARY_DIM);
+                build_baseline_strip_mesh(&spec_points, plot_rect.bottom(), palette.secondary_dim);
             clipped_painter.add(Shape::mesh(fill_mesh));
-            clipped_painter.add(Shape::line(spec_points, Stroke::new(1.4, theme::SECONDARY)));
+            clipped_painter.add(Shape::line(
+                spec_points,
+                Stroke::new(1.4, palette.secondary),
+            ));
         }
 
         // Explicit translucent source badge (LIVE MONITOR vs DSP TEST SIGNAL (SYNTHETIC))
         let (badge_text, badge_border) = match spectrum_source {
-            SpectrumSource::LiveMonitor => (texts.badge_live_monitor, theme::PRIMARY),
-            SpectrumSource::DspTestSignal => (texts.badge_test_signal, theme::SECONDARY),
-            SpectrumSource::Off => ("", theme::BORDER_SUBTLE),
+            SpectrumSource::LiveMonitor => (texts.badge_live_monitor, palette.primary),
+            SpectrumSource::DspTestSignal => (texts.badge_test_signal, palette.secondary),
+            SpectrumSource::Off => ("", palette.border_subtle),
         };
         if !badge_text.is_empty() {
             let galley = painter.layout_no_wrap(
                 badge_text.to_string(),
                 FontId::monospace(10.0),
-                theme::TEXT_PRIMARY,
+                palette.text_primary,
             );
             let pad = vec2(8.0, 3.5);
             let badge_size = galley.size() + pad * 2.0;
@@ -217,14 +221,14 @@ pub fn frequency_response_graph(
             painter.rect(
                 badge_rect,
                 CornerRadius::same(5),
-                Color32::from_rgba_unmultiplied(0x10, 0x12, 0x18, 215),
+                palette.badge_bg,
                 Stroke::new(1.0, badge_border),
                 StrokeKind::Inside,
             );
             painter.galley(
                 pos2(badge_rect.left() + pad.x, badge_rect.top() + pad.y),
                 galley,
-                theme::TEXT_PRIMARY,
+                palette.text_primary,
             );
         }
     }
@@ -243,10 +247,13 @@ pub fn frequency_response_graph(
             .collect();
 
         if band_points.len() >= 2 {
-            let band_fill = Color32::from_rgba_unmultiplied(0x8B, 0x5C, 0xF6, 36);
+            let band_fill = theme::with_alpha(palette.secondary, 36);
             let band_mesh = build_baseline_strip_mesh(&band_points, baseline_y, band_fill);
             clipped_painter.add(Shape::mesh(band_mesh));
-            clipped_painter.add(Shape::line(band_points, Stroke::new(1.2, theme::SECONDARY)));
+            clipped_painter.add(Shape::line(
+                band_points,
+                Stroke::new(1.2, palette.secondary),
+            ));
         }
     }
 
@@ -260,15 +267,15 @@ pub fn frequency_response_graph(
     if curve_points.len() >= 2 {
         let (fill_color, glow_color, stroke_color) = if enabled {
             (
-                theme::PRIMARY_DIM,
-                Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 55),
-                theme::PRIMARY,
+                palette.primary_dim,
+                theme::with_alpha(palette.primary, 55),
+                palette.primary,
             )
         } else {
             (
-                Color32::from_rgba_unmultiplied(0x94, 0xA3, 0xB8, 28),
-                Color32::from_rgba_unmultiplied(0x94, 0xA3, 0xB8, 25),
-                Color32::from_rgb(0x64, 0x74, 0x8B),
+                theme::with_alpha(palette.text_muted, 28),
+                theme::with_alpha(palette.text_muted, 25),
+                palette.disabled,
             )
         };
 
@@ -367,21 +374,16 @@ pub fn frequency_response_graph(
         let is_hot = node_resp.hovered() || node_resp.dragged();
         let active_node = enabled && band_on;
         let node_accent = if active_node {
-            theme::PRIMARY
+            palette.primary
         } else {
-            Color32::from_rgb(0x64, 0x74, 0x8B)
+            palette.disabled
         };
 
         if is_selected || is_hot {
             painter.circle_filled(
                 node_center,
                 if is_selected { 11.5 } else { 9.5 },
-                Color32::from_rgba_unmultiplied(
-                    node_accent.r(),
-                    node_accent.g(),
-                    node_accent.b(),
-                    if is_selected { 55 } else { 42 },
-                ),
+                theme::with_alpha(node_accent, if is_selected { 65 } else { 42 }),
             );
         }
 
@@ -393,9 +395,9 @@ pub fn frequency_response_graph(
             6.0
         };
         let fill = if is_selected && active_node {
-            Color32::from_rgb(0x16, 0x2B, 0x2D)
+            palette.node_selected_fill
         } else {
-            theme::BG_MAIN
+            palette.bg_main
         };
         painter.circle(
             node_center,
@@ -410,9 +412,9 @@ pub fn frequency_response_graph(
             format!("{}", idx + 1),
             FontId::monospace(9.5),
             if active_node {
-                theme::TEXT_PRIMARY
+                palette.text_primary
             } else {
-                theme::TEXT_MUTED
+                palette.text_muted
             },
         );
 

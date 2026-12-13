@@ -47,10 +47,31 @@ pub enum EqViewMode {
     Parametric,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AppTheme {
+    #[default]
+    DarkStudio,
+    StudioLight,
+    MidnightConsole,
+    AnalogWarm,
+    System,
+}
+
+impl AppTheme {
+    pub const ALL: [Self; 5] = [
+        Self::DarkStudio,
+        Self::StudioLight,
+        Self::MidnightConsole,
+        Self::AnalogWarm,
+        Self::System,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub language: Language,
+    pub theme: AppTheme,
     pub selected_device_id: Option<String>,
     pub active_preset: String,
     pub eq: EqParameters,
@@ -66,6 +87,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: Language::En,
+            theme: AppTheme::DarkStudio,
             selected_device_id: None,
             active_preset: "Flat".to_string(),
             eq: EqParameters::flat(),
@@ -204,6 +226,7 @@ mod tests {
     fn default_settings_are_safe() {
         let defaults = AppSettings::default();
         assert_eq!(defaults.language, Language::En);
+        assert_eq!(defaults.theme, AppTheme::DarkStudio);
         assert_eq!(defaults.spectrum_source, SpectrumSource::Off);
         assert_eq!(defaults.eq_view_mode, EqViewMode::Parametric);
         assert!(!defaults.auto_apply_to_system);
@@ -297,5 +320,47 @@ limiter_enabled = true
         assert_eq!(loaded.eq.filter_kinds, aura_dsp::DEFAULT_BAND_FILTER_KINDS);
         assert!(!loaded.eq.hpf_enabled);
         assert!(!loaded.eq.lpf_enabled);
+    }
+
+    #[test]
+    fn legacy_settings_toml_without_theme_defaults_to_dark_studio() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("settings.toml");
+        let legacy_toml = r#"
+language = "En"
+active_preset = "Flat"
+window_width = 1100.0
+window_height = 680.0
+auto_apply_to_system = false
+spectrum_source = "Off"
+show_config_preview = false
+eq_view_mode = "Parametric"
+"#;
+        fs::write(&path, legacy_toml).expect("write legacy settings without theme");
+
+        let store = SettingsStore::new(path);
+        let loaded = store.load();
+        assert_eq!(loaded.theme, AppTheme::DarkStudio);
+    }
+
+    #[test]
+    fn roundtrip_preserves_all_app_theme_variants() {
+        let tmp = TempDir::new().expect("tempdir");
+        let store = SettingsStore::new(tmp.path().join("settings.toml"));
+
+        for theme in [
+            AppTheme::StudioLight,
+            AppTheme::MidnightConsole,
+            AppTheme::AnalogWarm,
+            AppTheme::System,
+        ] {
+            let settings = AppSettings {
+                theme,
+                ..AppSettings::default()
+            };
+            store.save(&settings).expect("save settings with theme");
+            let loaded = store.load();
+            assert_eq!(loaded.theme, theme, "theme roundtrip failed for {theme:?}");
+        }
     }
 }

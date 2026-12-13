@@ -12,7 +12,7 @@ use aura_dsp::{
     TestSignalGenerator, TestSignalKind, format_freq_label, linear_to_db,
 };
 use aura_presets::{Preset, PresetCategory, PresetManager};
-use aura_settings::{AppSettings, EqViewMode, Language, SettingsStore, SpectrumSource};
+use aura_settings::{AppSettings, AppTheme, EqViewMode, Language, SettingsStore, SpectrumSource};
 use egui::{
     Align, Color32, ComboBox, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Sense,
     Sides, Stroke, StrokeKind, pos2, vec2,
@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 use crate::fonts;
 use crate::graph::{self, GraphAction};
 use crate::i18n::{self, Texts};
-use crate::theme;
+use crate::theme::{self, ThemePalette};
 use crate::widgets::{self, PeakMeterLabels};
 
 const DSP_SAMPLE_RATE: f32 = 48_000.0;
@@ -81,6 +81,8 @@ pub struct AuraEqApp {
     monitor: Box<dyn AudioMonitorTap>,
     settings_store: SettingsStore,
     settings: AppSettings,
+    applied_theme: AppTheme,
+    palette: ThemePalette,
     preset_manager: PresetManager,
     equalizer: GraphicEqualizer,
     analyzer: SpectrumAnalyzer,
@@ -120,10 +122,11 @@ impl AuraEqApp {
         settings_store: SettingsStore,
         mut preset_manager: PresetManager,
     ) -> Self {
-        theme::apply_aura_theme(&cc.egui_ctx);
+        let settings = settings_store.load();
+        let applied_theme = theme::resolve_theme(settings.theme, cc.egui_ctx.system_theme());
+        let palette = theme::apply_theme(&cc.egui_ctx, applied_theme);
         fonts::configure_fonts(&cc.egui_ctx);
 
-        let settings = settings_store.load();
         if let Err(err) = preset_manager.load_user_presets() {
             warn!(error = %err, "failed to load custom presets; continuing with built-in presets");
         }
@@ -163,6 +166,8 @@ impl AuraEqApp {
             monitor,
             settings_store,
             settings,
+            applied_theme,
+            palette,
             preset_manager,
             equalizer,
             analyzer,
@@ -196,6 +201,14 @@ impl AuraEqApp {
 
     fn texts(&self) -> Texts {
         i18n::texts(self.settings.language)
+    }
+
+    fn sync_theme(&mut self, ctx: &egui::Context) {
+        let resolved = theme::resolve_theme(self.settings.theme, ctx.system_theme());
+        if resolved != self.applied_theme {
+            self.palette = theme::apply_theme(ctx, resolved);
+            self.applied_theme = resolved;
+        }
     }
 
     fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -566,6 +579,7 @@ impl AuraEqApp {
 
     fn render_top_header(&mut self, ui: &mut egui::Ui) {
         let texts = self.texts();
+        let palette = self.palette;
 
         let selected_device_label = match &self.settings.selected_device_id {
             None => texts.device_default_system.to_string(),
@@ -597,6 +611,7 @@ impl AuraEqApp {
         let mut chosen_preset: Option<String> = None;
         let mut save_clicked = false;
         let mut delete_clicked = false;
+        let mut next_theme = self.settings.theme;
         let mut lang_toggled = false;
 
         Sides::new()
@@ -607,21 +622,21 @@ impl AuraEqApp {
             .show(
                 ui,
                 |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
 
                     // Brand badge
                     let (brand_rect, _) = ui.allocate_exact_size(vec2(82.0, 28.0), Sense::hover());
                     ui.painter().rect_filled(
                         brand_rect,
                         CornerRadius::same(7),
-                        Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 32),
+                        theme::with_alpha(palette.primary, 32),
                     );
                     ui.painter().text(
                         brand_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         texts.app_title,
                         egui::FontId::proportional(15.0),
-                        theme::PRIMARY,
+                        palette.primary,
                     );
 
                     // Global Enable / Bypass toggle
@@ -630,6 +645,7 @@ impl AuraEqApp {
                         &mut eq_enabled,
                         texts.power_active,
                         texts.power_bypassed,
+                        &palette,
                     ) {
                         power_toggled = true;
                     }
@@ -640,11 +656,11 @@ impl AuraEqApp {
                     ui.label(
                         RichText::new(texts.device_label)
                             .size(12.0)
-                            .color(theme::TEXT_MUTED),
+                            .color(palette.text_muted),
                     );
 
                     ComboBox::from_id_salt("aura_device_selector")
-                        .width(175.0)
+                        .width(150.0)
                         .selected_text(selected_device_label)
                         .show_ui(ui, |ui| {
                             if ui
@@ -690,11 +706,11 @@ impl AuraEqApp {
                     ui.label(
                         RichText::new(texts.preset_label)
                             .size(12.0)
-                            .color(theme::TEXT_MUTED),
+                            .color(palette.text_muted),
                     );
 
                     ComboBox::from_id_salt("aura_preset_selector")
-                        .width(135.0)
+                        .width(120.0)
                         .selected_text(&self.settings.active_preset)
                         .show_ui(ui, |ui| {
                             for preset in &all_presets {
@@ -725,17 +741,39 @@ impl AuraEqApp {
                     }
                 },
                 |ui| {
-                    // Right-aligned Language toggle (EN / ไทย) — always reserves full width
+                    // Sides right-side lays out right-to-left: adding Language first and Theme
+                    // second renders visually left-to-right as: [Theme Dropdown] [EN / ไทย]
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
                     let lang_btn = egui::Button::new(
                         RichText::new(texts.lang_switch)
                             .size(12.0)
                             .strong()
-                            .color(theme::PRIMARY),
+                            .color(palette.primary),
                     )
                     .min_size(vec2(52.0, 26.0));
                     if ui.add(lang_btn).clicked() {
                         lang_toggled = true;
                     }
+
+                    ComboBox::from_id_salt("aura_theme_selector")
+                        .width(104.0)
+                        .selected_text(theme_display_name(next_theme, &texts))
+                        .show_ui(ui, |ui| {
+                            for variant in AppTheme::ALL {
+                                if ui
+                                    .selectable_label(
+                                        next_theme == variant,
+                                        theme_display_name(variant, &texts),
+                                    )
+                                    .clicked()
+                                {
+                                    next_theme = variant;
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(texts.theme_tooltip);
                 },
             );
 
@@ -810,6 +848,12 @@ impl AuraEqApp {
             }
         }
 
+        if next_theme != self.settings.theme {
+            self.settings.theme = next_theme;
+            self.settings_dirty = true;
+            self.sync_theme(ui.ctx());
+        }
+
         if lang_toggled {
             self.settings.language = match self.settings.language {
                 Language::En => Language::Th,
@@ -819,21 +863,16 @@ impl AuraEqApp {
         }
     }
 
-    fn connect_banner_frame() -> Frame {
-        let muted_warning = Color32::from_rgba_unmultiplied(
-            theme::WARNING.r(),
-            theme::WARNING.g(),
-            theme::WARNING.b(),
-            110,
-        );
+    fn connect_banner_frame(palette: &ThemePalette) -> Frame {
         Frame::new()
-            .fill(Color32::from_rgb(0x23, 0x1F, 0x18))
-            .stroke(Stroke::new(1.0, muted_warning))
+            .fill(palette.warning_banner_bg)
+            .stroke(Stroke::new(1.0, theme::with_alpha(palette.warning, 110)))
             .inner_margin(Margin::symmetric(8, 5))
     }
 
     fn render_connect_banner(&mut self, ui: &mut egui::Ui) {
         let texts = self.texts();
+        let palette = self.palette;
         let mut connect_clicked = false;
 
         Sides::new()
@@ -850,21 +889,16 @@ impl AuraEqApp {
                     ui.painter().circle_filled(
                         dot_rect.center(),
                         6.0,
-                        Color32::from_rgba_unmultiplied(
-                            theme::WARNING.r(),
-                            theme::WARNING.g(),
-                            theme::WARNING.b(),
-                            65,
-                        ),
+                        theme::with_alpha(palette.warning, 65),
                     );
                     ui.painter()
-                        .circle_filled(dot_rect.center(), 3.8, theme::WARNING);
+                        .circle_filled(dot_rect.center(), 3.8, palette.warning);
 
                     ui.add(
                         egui::Label::new(
                             RichText::new(texts.banner_not_connected)
                                 .size(12.0)
-                                .color(Color32::from_rgb(0xFD, 0xE6, 0x8A)),
+                                .color(palette.warning_banner_text),
                         )
                         .truncate(),
                     );
@@ -874,9 +908,9 @@ impl AuraEqApp {
                         RichText::new(texts.banner_connect_btn)
                             .size(12.0)
                             .strong()
-                            .color(theme::BG_MAIN),
+                            .color(palette.primary_text),
                     )
-                    .fill(theme::PRIMARY)
+                    .fill(palette.primary)
                     .corner_radius(CornerRadius::same(7))
                     .min_size(vec2(148.0, 24.0));
 
@@ -897,6 +931,7 @@ impl AuraEqApp {
 
     fn render_bottom_footer(&mut self, ui: &mut egui::Ui) {
         let texts = self.texts();
+        let palette = self.palette;
         let backend_status = self.backend.status();
         let has_backup = self.last_backup.is_some();
         let can_restore = has_backup || backend_status.applied;
@@ -919,16 +954,16 @@ impl AuraEqApp {
                     let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                     let is_active_or_ready = backend_status.applied || backend_status.available;
                     let dot_color = if is_active_or_ready {
-                        theme::PRIMARY
+                        palette.primary
                     } else {
-                        theme::WARNING
+                        palette.warning
                     };
                     if is_active_or_ready {
                         let glow_alpha = if backend_status.applied { 85 } else { 45 };
                         ui.painter().circle_filled(
                             dot_rect.center(),
                             6.5,
-                            Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, glow_alpha),
+                            theme::with_alpha(palette.primary, glow_alpha),
                         );
                     }
                     ui.painter()
@@ -941,15 +976,12 @@ impl AuraEqApp {
                         ui.painter().rect_filled(
                             pill_rect,
                             CornerRadius::same(9),
-                            Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 44),
+                            theme::with_alpha(palette.primary, 44),
                         );
                         ui.painter().rect_stroke(
                             pill_rect,
                             CornerRadius::same(9),
-                            Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 150),
-                            ),
+                            Stroke::new(1.0, theme::with_alpha(palette.primary, 150)),
                             StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -957,7 +989,7 @@ impl AuraEqApp {
                             egui::Align2::CENTER_CENTER,
                             "LIVE",
                             egui::FontId::proportional(10.5),
-                            theme::PRIMARY,
+                            palette.primary,
                         );
                     }
 
@@ -966,16 +998,16 @@ impl AuraEqApp {
                         RichText::new(&backend_status.backend_name)
                             .size(11.5)
                             .strong()
-                            .color(theme::TEXT_PRIMARY),
+                            .color(palette.text_primary),
                     );
 
                     ui.separator();
 
                     // Backup badge
                     let (backup_label, backup_color) = if has_backup {
-                        (texts.backup_ready, theme::PRIMARY)
+                        (texts.backup_ready, palette.primary)
                     } else {
-                        (texts.backup_none, theme::TEXT_MUTED)
+                        (texts.backup_none, palette.text_muted)
                     };
                     ui.label(RichText::new(backup_label).size(11.0).color(backup_color));
 
@@ -983,9 +1015,9 @@ impl AuraEqApp {
 
                     // Status message (shrinks and truncates cleanly without pushing right buttons)
                     let status_color = if self.status_is_error {
-                        theme::DANGER
+                        palette.danger
                     } else {
-                        theme::TEXT_MUTED
+                        palette.text_muted
                     };
                     ui.add(
                         egui::Label::new(
@@ -1006,9 +1038,9 @@ impl AuraEqApp {
                         RichText::new(texts.apply_to_system)
                             .size(12.0)
                             .strong()
-                            .color(theme::BG_MAIN),
+                            .color(palette.primary_text),
                     )
-                    .fill(theme::PRIMARY)
+                    .fill(palette.primary)
                     .corner_radius(CornerRadius::same(8))
                     .min_size(vec2(128.0, 26.0));
 
@@ -1055,6 +1087,7 @@ impl AuraEqApp {
 
     fn render_central_content(&mut self, ui: &mut egui::Ui) {
         let texts = self.texts();
+        let palette = self.palette;
         let total_height = ui.available_height().max(360.0);
         let graph_card_height = (total_height * 0.37).clamp(152.0, 285.0);
 
@@ -1063,7 +1096,7 @@ impl AuraEqApp {
             vec2(ui.available_width(), graph_card_height),
             Layout::top_down(Align::LEFT),
             |ui| {
-                theme::panel_frame().show(ui, |ui| {
+                theme::panel_frame_with(&palette).show(ui, |ui| {
                     ui.set_min_size(vec2(ui.available_width(), graph_card_height - 22.0));
 
                     ui.horizontal_wrapped(|ui| {
@@ -1071,7 +1104,7 @@ impl AuraEqApp {
                             RichText::new(texts.graph_title)
                                 .size(13.0)
                                 .strong()
-                                .color(theme::TEXT_PRIMARY),
+                                .color(palette.text_primary),
                         );
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1113,7 +1146,7 @@ impl AuraEqApp {
                             ui.label(
                                 RichText::new(format!("{}:", texts.spectrum_label))
                                     .size(11.5)
-                                    .color(theme::TEXT_MUTED),
+                                    .color(palette.text_muted),
                             );
 
                             if next_source != self.settings.spectrum_source {
@@ -1135,6 +1168,7 @@ impl AuraEqApp {
                         parametric_mode,
                         self.settings.eq.enabled,
                         &texts,
+                        &palette,
                     );
 
                     if let Some(action) = graph_action {
@@ -1157,7 +1191,7 @@ impl AuraEqApp {
                 vec2(left_width, bottom_height),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    theme::panel_frame().show(ui, |ui| {
+                    theme::panel_frame_with(&palette).show(ui, |ui| {
                         ui.set_min_size(vec2(left_width - 26.0, bottom_height - 22.0));
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.spacing_mut().interact_size.y = 20.0;
@@ -1166,7 +1200,7 @@ impl AuraEqApp {
                             RichText::new(texts.preamp_section)
                                 .size(13.0)
                                 .strong()
-                                .color(theme::TEXT_PRIMARY),
+                                .color(palette.text_primary),
                         );
 
                         // Dedicated HPF / LPF Strip
@@ -1182,8 +1216,9 @@ impl AuraEqApp {
                                 ui,
                                 texts.hpf_label,
                                 hpf_enabled,
-                                theme::PRIMARY,
+                                palette.primary,
                                 vec2(44.0, 20.0),
+                                &palette,
                             )
                             .on_hover_text(texts.hpf_tooltip)
                             .clicked()
@@ -1214,8 +1249,9 @@ impl AuraEqApp {
                                 ui,
                                 texts.lpf_label,
                                 lpf_enabled,
-                                theme::PRIMARY,
+                                palette.primary,
                                 vec2(44.0, 20.0),
+                                &palette,
                             )
                             .on_hover_text(texts.lpf_tooltip)
                             .clicked()
@@ -1267,8 +1303,9 @@ impl AuraEqApp {
                                         MIN_PREAMP_DB,
                                         MAX_PREAMP_DB,
                                         texts.preamp_label,
-                                        theme::SECONDARY,
+                                        palette.secondary,
                                         self.settings.eq.enabled,
+                                        &palette,
                                     );
                                     if resp.changed() {
                                         preamp_changed = true;
@@ -1282,9 +1319,9 @@ impl AuraEqApp {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(texts.preamp_label).size(11.5).color(
                                         if self.settings.eq.enabled {
-                                            theme::TEXT_PRIMARY
+                                            palette.text_primary
                                         } else {
-                                            theme::TEXT_MUTED
+                                            palette.text_muted
                                         },
                                     ));
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1292,9 +1329,9 @@ impl AuraEqApp {
                                             format!("{} dB", widgets::format_db_value(preamp));
                                         let readout_color =
                                             if !self.settings.eq.enabled || preamp.abs() < 0.05 {
-                                                theme::TEXT_MUTED
+                                                palette.text_muted
                                             } else {
-                                                theme::TEXT_PRIMARY
+                                                palette.text_primary
                                             };
                                         ui.label(
                                             RichText::new(readout)
@@ -1347,6 +1384,7 @@ impl AuraEqApp {
                                 clip: texts.clip_badge,
                                 headroom: texts.headroom_label,
                             },
+                            &palette,
                         );
 
                         if ui
@@ -1370,7 +1408,7 @@ impl AuraEqApp {
                 vec2(right_width, bottom_height),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    theme::panel_frame().show(ui, |ui| {
+                    theme::panel_frame_with(&palette).show(ui, |ui| {
                         ui.set_min_size(vec2(right_width - 26.0, bottom_height - 22.0));
 
                         let mut next_mode = self.settings.eq_view_mode;
@@ -1396,8 +1434,9 @@ impl AuraEqApp {
                                         ui,
                                         texts.mode_mixer,
                                         next_mode == EqViewMode::Parametric,
-                                        theme::PRIMARY,
+                                        palette.primary,
                                         vec2(58.0, 24.0),
+                                        &palette,
                                     )
                                     .clicked()
                                     {
@@ -1408,8 +1447,9 @@ impl AuraEqApp {
                                         ui,
                                         texts.mode_graphic,
                                         next_mode == EqViewMode::Graphic,
-                                        theme::PRIMARY,
+                                        palette.primary,
                                         vec2(60.0, 24.0),
+                                        &palette,
                                     )
                                     .clicked()
                                     {
@@ -1422,8 +1462,9 @@ impl AuraEqApp {
                                         ui,
                                         "A",
                                         active_slot == AbSlot::A,
-                                        theme::SECONDARY,
+                                        palette.secondary,
                                         vec2(26.0, 24.0),
+                                        &palette,
                                     )
                                     .on_hover_text(texts.ab_tooltip)
                                     .clicked()
@@ -1435,8 +1476,9 @@ impl AuraEqApp {
                                         ui,
                                         "B",
                                         active_slot == AbSlot::B,
-                                        theme::SECONDARY,
+                                        palette.secondary,
                                         vec2(26.0, 24.0),
+                                        &palette,
                                     )
                                     .on_hover_text(texts.ab_tooltip)
                                     .clicked()
@@ -1454,7 +1496,7 @@ impl AuraEqApp {
                                                 RichText::new(copy_label)
                                                     .size(11.0)
                                                     .monospace()
-                                                    .color(theme::TEXT_PRIMARY),
+                                                    .color(palette.text_primary),
                                             )
                                             .min_size(vec2(42.0, 24.0)),
                                         )
@@ -1469,7 +1511,7 @@ impl AuraEqApp {
                                         egui::Label::new(
                                             RichText::new(hint_text)
                                                 .size(11.0)
-                                                .color(theme::TEXT_MUTED),
+                                                .color(palette.text_muted),
                                         )
                                         .truncate(),
                                     );
@@ -1547,6 +1589,7 @@ impl AuraEqApp {
     }
 
     fn render_graphic_mode(&mut self, ui: &mut egui::Ui, texts: &Texts) {
+        let palette = self.palette;
         let mut changed_band: Option<(usize, f32)> = None;
         let mut clicked_band: Option<usize> = None;
         let gains = self.settings.eq.gains_db;
@@ -1565,8 +1608,9 @@ impl AuraEqApp {
                     MIN_GAIN_DB,
                     MAX_GAIN_DB,
                     &freq_label,
-                    theme::PRIMARY,
+                    palette.primary,
                     eq_enabled && band_enabled[idx],
+                    &palette,
                 );
                 if resp.clicked() || resp.dragged() || resp.changed() {
                     clicked_band = Some(idx);
@@ -1591,6 +1635,7 @@ impl AuraEqApp {
     }
 
     fn render_mixer_mode(&mut self, ui: &mut egui::Ui, texts: &Texts) {
+        let palette = self.palette;
         let eq_enabled = self.settings.eq.enabled;
         let selected = self.selected_band.min(BAND_COUNT - 1);
         let mut next_selected = selected;
@@ -1623,20 +1668,20 @@ impl AuraEqApp {
                         let painter = col_ui.painter();
                         let active = eq_enabled && is_on;
                         let fill = if is_selected {
-                            Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 28)
+                            theme::with_alpha(palette.primary, 28)
                         } else if !is_on {
-                            theme::BG_MAIN
+                            palette.bg_main
                         } else if resp.hovered() {
-                            Color32::from_rgb(0x28, 0x2F, 0x40)
+                            palette.bg_hover
                         } else {
-                            theme::BG_ELEVATED
+                            palette.bg_elevated
                         };
                         let border = if is_selected {
-                            Stroke::new(1.5, theme::PRIMARY)
+                            Stroke::new(1.5, palette.primary)
                         } else if resp.hovered() {
-                            Stroke::new(1.1, Color32::from_rgb(0x47, 0x55, 0x69))
+                            Stroke::new(1.1, palette.border_strong)
                         } else {
-                            Stroke::new(1.0, theme::BORDER_SUBTLE)
+                            Stroke::new(1.0, palette.border_subtle)
                         };
 
                         painter.rect(
@@ -1654,9 +1699,9 @@ impl AuraEqApp {
                             format!("{}", idx + 1),
                             egui::FontId::monospace(10.0),
                             if is_selected {
-                                theme::PRIMARY
+                                palette.primary
                             } else {
-                                theme::TEXT_MUTED
+                                palette.text_muted
                             },
                         );
 
@@ -1665,16 +1710,16 @@ impl AuraEqApp {
                             painter.circle_filled(
                                 led_center,
                                 5.0,
-                                Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 55),
+                                theme::with_alpha(palette.primary, 55),
                             );
                         }
                         painter.circle_filled(
                             led_center,
                             2.8,
                             if active {
-                                theme::PRIMARY
+                                palette.primary
                             } else {
-                                Color32::from_rgb(0x47, 0x55, 0x69)
+                                palette.border_strong
                             },
                         );
 
@@ -1685,9 +1730,9 @@ impl AuraEqApp {
                             format_compact_freq(freq),
                             egui::FontId::proportional(11.5),
                             if active {
-                                theme::TEXT_PRIMARY
+                                palette.text_primary
                             } else {
-                                theme::TEXT_MUTED
+                                palette.text_muted
                             },
                         );
 
@@ -1704,11 +1749,11 @@ impl AuraEqApp {
                             filter_short_badge(kind).to_string()
                         };
                         let sub_color = if !is_on {
-                            Color32::from_rgb(0x64, 0x74, 0x8B)
+                            palette.disabled
                         } else if kind.uses_gain() && gain.abs() >= 0.05 && eq_enabled {
-                            theme::PRIMARY
+                            palette.primary
                         } else {
-                            theme::TEXT_MUTED
+                            palette.text_muted
                         };
                         painter.text(
                             pos2(rect.center().x, rect.bottom() - 10.5),
@@ -1773,8 +1818,8 @@ impl AuraEqApp {
                         ui.painter().rect(
                             badge_rect,
                             CornerRadius::same(6),
-                            Color32::from_rgba_unmultiplied(0x00, 0xD4, 0xAA, 30),
-                            Stroke::new(1.0, theme::PRIMARY),
+                            theme::with_alpha(palette.primary, 30),
+                            Stroke::new(1.0, palette.primary),
                             StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -1782,7 +1827,7 @@ impl AuraEqApp {
                             egui::Align2::CENTER_CENTER,
                             badge_label,
                             egui::FontId::proportional(11.5),
-                            theme::PRIMARY,
+                            palette.primary,
                         );
 
                         // ON / OFF toggle pill
@@ -1795,8 +1840,9 @@ impl AuraEqApp {
                             ui,
                             on_off_label,
                             band_on,
-                            theme::PRIMARY,
+                            palette.primary,
                             vec2(52.0, 24.0),
+                            &palette,
                         )
                         .clicked()
                         {
@@ -1820,7 +1866,7 @@ impl AuraEqApp {
                     ui.label(
                         RichText::new(texts.filter_type_label)
                             .size(11.0)
-                            .color(theme::TEXT_MUTED),
+                            .color(palette.text_muted),
                     );
                     ui.add_space(4.0);
 
@@ -1843,8 +1889,9 @@ impl AuraEqApp {
                                     ui,
                                     filter_kind_text(fkind, texts),
                                     selected_kind,
-                                    theme::SECONDARY,
+                                    palette.secondary,
                                     vec2(pill_w, 24.0),
+                                    &palette,
                                 )
                                 .clicked()
                                     && kind != fkind
@@ -1894,9 +1941,10 @@ impl AuraEqApp {
                             true,
                             texts.knob_freq,
                             &freq_readout,
-                            theme::PRIMARY,
+                            palette.primary,
                             band_active,
                             knob_diameter,
+                            &palette,
                         )
                         .changed()
                         {
@@ -1915,9 +1963,10 @@ impl AuraEqApp {
                             false,
                             texts.knob_gain,
                             &gain_readout,
-                            theme::PRIMARY,
+                            palette.primary,
                             band_active && kind.uses_gain(),
                             knob_diameter,
+                            &palette,
                         )
                         .changed()
                         {
@@ -1939,9 +1988,10 @@ impl AuraEqApp {
                             true,
                             texts.knob_q,
                             &q_readout,
-                            theme::SECONDARY,
+                            palette.secondary,
                             band_active,
                             knob_diameter,
+                            &palette,
                         )
                         .changed()
                         {
@@ -2094,6 +2144,7 @@ impl AuraEqApp {
 impl eframe::App for AuraEqApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_theme(&ctx);
 
         // Track window dimensions for persistence
         let content_rect = ui.max_rect();
@@ -2112,7 +2163,7 @@ impl eframe::App for AuraEqApp {
 
         // 2. Top Header Bar
         egui::Panel::top("aura_header")
-            .frame(theme::bar_frame())
+            .frame(theme::bar_frame_with(&self.palette))
             .show(ui, |ui| {
                 self.render_top_header(ui);
             });
@@ -2120,7 +2171,7 @@ impl eframe::App for AuraEqApp {
         // 2b. System Audio Connection Banner (shown only while in preview / not yet applied)
         if !self.backend.status().applied {
             egui::Panel::top("aura_connect_banner")
-                .frame(Self::connect_banner_frame())
+                .frame(Self::connect_banner_frame(&self.palette))
                 .show(ui, |ui| {
                     self.render_connect_banner(ui);
                 });
@@ -2128,14 +2179,14 @@ impl eframe::App for AuraEqApp {
 
         // 3. Bottom Status Bar
         egui::Panel::bottom("aura_footer")
-            .frame(theme::bar_frame())
+            .frame(theme::bar_frame_with(&self.palette))
             .show(ui, |ui| {
                 self.render_bottom_footer(ui);
             });
 
         // 4. Central Content Area
         egui::CentralPanel::default()
-            .frame(theme::canvas_frame())
+            .frame(theme::canvas_frame_with(&self.palette))
             .show(ui, |ui| {
                 self.render_central_content(ui);
             });
@@ -2217,24 +2268,35 @@ const fn preferred_q_for_kind(kind: FilterKind) -> f32 {
     }
 }
 
+const fn theme_display_name(theme: AppTheme, texts: &Texts) -> &'static str {
+    match theme {
+        AppTheme::DarkStudio => texts.theme_dark_studio,
+        AppTheme::StudioLight => texts.theme_studio_light,
+        AppTheme::MidnightConsole => texts.theme_midnight_console,
+        AppTheme::AnalogWarm => texts.theme_analog_warm,
+        AppTheme::System => texts.theme_system,
+    }
+}
+
 fn pill_toggle_button(
     ui: &mut egui::Ui,
     label: &str,
     active: bool,
     accent: Color32,
     min_size: egui::Vec2,
+    palette: &ThemePalette,
 ) -> egui::Response {
     let (fill, stroke, text_color) = if active {
         (
-            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 44),
+            theme::with_alpha(accent, 44),
             Stroke::new(1.2, accent),
-            theme::TEXT_PRIMARY,
+            palette.text_primary,
         )
     } else {
         (
-            theme::BG_ELEVATED,
-            Stroke::new(1.0, theme::BORDER_SUBTLE),
-            theme::TEXT_MUTED,
+            palette.bg_elevated,
+            Stroke::new(1.0, palette.border_subtle),
+            palette.text_muted,
         )
     };
     ui.add(
@@ -2351,6 +2413,8 @@ mod tests {
         dev.is_default = true;
 
         let initial_eq = settings.eq.clone();
+        let applied_theme = theme::resolve_theme(settings.theme, None);
+        let palette = theme::palette_for(applied_theme);
         let now = Instant::now();
 
         AuraEqApp {
@@ -2361,6 +2425,8 @@ mod tests {
             monitor: Box::new(NoopMonitorTap::default()),
             settings_store,
             settings: settings.clone(),
+            applied_theme,
+            palette,
             preset_manager,
             equalizer: GraphicEqualizer::with_params(DSP_SAMPLE_RATE, settings.eq),
             analyzer: SpectrumAnalyzer::new(),
@@ -2431,31 +2497,32 @@ mod tests {
         height: f32,
     ) -> Vec<egui::epaint::ClippedShape> {
         let ctx = egui::Context::default();
-        theme::apply_aura_theme(&ctx);
+        app.applied_theme = theme::resolve_theme(app.settings.theme, ctx.system_theme());
+        app.palette = theme::apply_theme(&ctx, app.applied_theme);
         let raw_input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))),
             ..Default::default()
         };
         let mut output = ctx.run_ui(raw_input, |ui| {
             egui::Panel::top("aura_header")
-                .frame(theme::bar_frame())
+                .frame(theme::bar_frame_with(&app.palette))
                 .show(ui, |ui| {
                     app.render_top_header(ui);
                 });
             if !app.backend.status().applied {
                 egui::Panel::top("aura_connect_banner")
-                    .frame(AuraEqApp::connect_banner_frame())
+                    .frame(AuraEqApp::connect_banner_frame(&app.palette))
                     .show(ui, |ui| {
                         app.render_connect_banner(ui);
                     });
             }
             egui::Panel::bottom("aura_footer")
-                .frame(theme::bar_frame())
+                .frame(theme::bar_frame_with(&app.palette))
                 .show(ui, |ui| {
                     app.render_bottom_footer(ui);
                 });
             egui::CentralPanel::default()
-                .frame(theme::canvas_frame())
+                .frame(theme::canvas_frame_with(&app.palette))
                 .show(ui, |_ui| {});
         });
         output.textures_delta.clear();
@@ -2608,31 +2675,32 @@ mod tests {
         height: f32,
     ) -> Vec<egui::epaint::ClippedShape> {
         let ctx = egui::Context::default();
-        theme::apply_aura_theme(&ctx);
+        app.applied_theme = theme::resolve_theme(app.settings.theme, ctx.system_theme());
+        app.palette = theme::apply_theme(&ctx, app.applied_theme);
         let raw_input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))),
             ..Default::default()
         };
         let mut output = ctx.run_ui(raw_input, |ui| {
             egui::Panel::top("aura_header")
-                .frame(theme::bar_frame())
+                .frame(theme::bar_frame_with(&app.palette))
                 .show(ui, |ui| {
                     app.render_top_header(ui);
                 });
             if !app.backend.status().applied {
                 egui::Panel::top("aura_connect_banner")
-                    .frame(AuraEqApp::connect_banner_frame())
+                    .frame(AuraEqApp::connect_banner_frame(&app.palette))
                     .show(ui, |ui| {
                         app.render_connect_banner(ui);
                     });
             }
             egui::Panel::bottom("aura_footer")
-                .frame(theme::bar_frame())
+                .frame(theme::bar_frame_with(&app.palette))
                 .show(ui, |ui| {
                     app.render_bottom_footer(ui);
                 });
             egui::CentralPanel::default()
-                .frame(theme::canvas_frame())
+                .frame(theme::canvas_frame_with(&app.palette))
                 .show(ui, |ui| {
                     app.render_central_content(ui);
                 });
@@ -2764,6 +2832,115 @@ mod tests {
                                 );
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_themes_render_without_clipping_in_header_and_central_panels() {
+        let temp_dir = TempDir::new().expect("tempdir");
+
+        for app_theme in AppTheme::ALL {
+            for lang in [Language::En, Language::Th] {
+                for (width, height) in [(1100.0, 680.0), (860.0, 560.0)] {
+                    let mut app = make_test_app(&temp_dir, lang, false, "Ready");
+                    app.settings.theme = app_theme;
+                    let texts = app.texts();
+                    let shapes = run_full_app_frame(&mut app, width, height);
+
+                    assert_eq!(
+                        app.palette.is_dark,
+                        app_theme != AppTheme::StudioLight,
+                        "unexpected dark flag for {app_theme:?}"
+                    );
+
+                    let (preview_rect, _) = find_text_rect_in_shapes(&shapes, texts.preview_config)
+                        .expect("footer Preview Config should render");
+                    let footer_top_y = preview_rect.min.y;
+
+                    let theme_label = theme_display_name(app_theme, &texts);
+                    let (theme_rect, theme_clip) = find_text_rect_in_shapes(&shapes, theme_label)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "Theme selector '{theme_label}' missing for {app_theme:?} {lang:?} at {width}x{height}"
+                            )
+                        });
+                    let (lang_rect, lang_clip) = find_text_rect_in_shapes(
+                        &shapes,
+                        texts.lang_switch,
+                    )
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "Language button missing for {app_theme:?} {lang:?} at {width}x{height}"
+                        )
+                    });
+                    let (meter_rect, meter_clip) = find_text_rect_in_shapes(
+                        &shapes,
+                        texts.peak_meter_label,
+                    )
+                    .unwrap_or_else(|| {
+                        panic!("Peak Meter missing for {app_theme:?} {lang:?} at {width}x{height}")
+                    });
+                    let (reset_rect, reset_clip) =
+                        find_text_rect_in_shapes(&shapes, texts.reset_all).unwrap_or_else(|| {
+                            panic!(
+                                "Reset All missing for {app_theme:?} {lang:?} at {width}x{height}"
+                            )
+                        });
+
+                    for (name, rect, clip) in [
+                        ("Theme Selector", theme_rect, theme_clip),
+                        ("Language Button", lang_rect, lang_clip),
+                        ("Peak Meter", meter_rect, meter_clip),
+                        ("Reset All", reset_rect, reset_clip),
+                    ] {
+                        assert!(
+                            rect.min.x >= 0.0
+                                && rect.max.x <= width
+                                && rect.min.y >= 0.0
+                                && rect.max.y <= height,
+                            "{name} out of viewport for {app_theme:?} {lang:?} at {width}x{height}: rect={rect:?}"
+                        );
+                        assert!(
+                            rect.min.x >= clip.min.x - 1.0
+                                && rect.max.x <= clip.max.x + 1.0
+                                && rect.min.y >= clip.min.y - 1.0
+                                && rect.max.y <= clip.max.y + 1.0,
+                            "{name} clipped for {app_theme:?} {lang:?} at {width}x{height}: rect={rect:?}, clip={clip:?}"
+                        );
+                    }
+
+                    // Theme selector must sit cleanly to the left of Language toggle
+                    assert!(
+                        theme_rect.max.x < lang_rect.min.x,
+                        "Theme selector overlaps language button for {app_theme:?} {lang:?} at {width}x{height}: theme={theme_rect:?}, lang={lang_rect:?}"
+                    );
+
+                    // Peak Meter and Reset All must stay strictly above the footer
+                    assert!(
+                        meter_rect.max.y <= footer_top_y && reset_rect.max.y <= footer_top_y,
+                        "Central controls overlap footer for {app_theme:?} {lang:?} at {width}x{height}: meter={meter_rect:?}, reset={reset_rect:?}, footer_top_y={footer_top_y}"
+                    );
+
+                    if width >= 1100.0 {
+                        let (delete_rect, delete_clip) =
+                            find_text_rect_in_shapes(&shapes, texts.delete_preset).unwrap_or_else(
+                                || {
+                                    panic!(
+                                        "Delete preset button missing for {app_theme:?} {lang:?} at {width}x{height}"
+                                    )
+                                },
+                            );
+                        assert!(
+                            delete_rect.max.x < theme_rect.min.x,
+                            "Delete preset collides with Theme selector for {app_theme:?} {lang:?} at {width}x{height}: delete={delete_rect:?}, theme={theme_rect:?}"
+                        );
+                        assert!(
+                            delete_rect.max.x <= delete_clip.max.x + 1.0,
+                            "Delete preset clipped for {app_theme:?} {lang:?} at {width}x{height}: rect={delete_rect:?}, clip={delete_clip:?}"
+                        );
                     }
                 }
             }
