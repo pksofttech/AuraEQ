@@ -88,6 +88,7 @@
         <ul class="menu menu-horizontal px-1 gap-1 text-sm font-medium">
           <li><a href="#features" data-i18n="nav_features">ฟีเจอร์หลัก</a></li>
           <li><a href="#demo" data-i18n="nav_demo">ทดลองปรับ EQ</a></li>
+          <li><a href="#download" data-i18n="nav_download">ดาวน์โหลด</a></li>
           <li><a href="#install" data-i18n="nav_install">การติดตั้ง</a></li>
           <li><a href="#safety" data-i18n="nav_safety">ความปลอดภัย</a></li>
           <li><a href="#faq" data-i18n="nav_faq">คำถามที่พบบ่อย</a></li>
@@ -155,13 +156,13 @@
           </p>
 
           <div class="flex flex-wrap items-center gap-3 pt-1">
-            <a href="#install" class="btn btn-primary btn-lg gap-2">
+            <a href="#download" class="btn btn-primary btn-lg gap-2">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" x2="12" y1="15" y2="3"></line>
               </svg>
-              <span data-i18n="hero_cta_install">เริ่มติดตั้งใช้งาน</span>
+              <span data-i18n="hero_cta_download">ดาวน์โหลด v0.1.0</span>
             </a>
             <a href="#demo" class="btn btn-outline btn-lg gap-2">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -433,15 +434,179 @@
       </div>
     </section>
 
-    <!-- 5. Installation & Quickstart -->
+    <!-- 5. Direct Download Section -->
+    <section id="download" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 scroll-mt-20">
+      <div class="max-w-3xl mb-8 space-y-2">
+        <span class="badge badge-soft badge-primary badge-sm uppercase tracking-wider" data-i18n="download_kicker">ดาวน์โหลดโดยตรง</span>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="download_title">
+          ดาวน์โหลด AuraEQ v0.1.0 พร้อมใช้งานทันที
+        </h2>
+        <p class="text-base-content/70" data-i18n="download_subtitle">
+          เลือกไฟล์ไบนารีเนทีฟสำหรับระบบปฏิบัติการของคุณ ไม่ต้องติดตั้งเครื่องมือคอมไพล์ Rust เพิ่มเติม
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- Linux Card -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body gap-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-field bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="4 17 10 11 4 5"></polyline>
+                    <line x1="12" x2="20" y1="19" y2="19"></line>
+                  </svg>
+                </div>
+                <h3 class="card-title text-lg text-base-content" data-i18n="dl_linux_title">
+                  Linux (x86_64 • PipeWire)
+                </h3>
+              </div>
+              <span class="badge badge-soft badge-primary badge-sm font-mono">v0.1.0 • tar.gz</span>
+            </div>
+
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="dl_linux_desc">
+              รองรับ Zorin OS / Ubuntu / Debian / Fedora / Arch — รวมไบนารี auraeq, ไฟล์ .desktop, ไอคอน และคู่มือ PipeWire
+            </p>
+
+            <div class="card-actions">
+              <a
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.0/auraeq-v0.1.0-linux-x86_64.tar.gz"
+                class="btn btn-primary w-full gap-2"
+              >
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" x2="12" y1="15" y2="3"></line>
+                </svg>
+                <span data-i18n="dl_linux_cta">ดาวน์โหลดสำหรับ Linux (.tar.gz)</span>
+              </a>
+            </div>
+
+            <div class="space-y-2 pt-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-medium text-base-content/70" data-i18n="dl_linux_quickrun">
+                  แตกไฟล์และเรียกใช้งานทันที
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-xs btn-outline copy-btn"
+                  data-copy-target="code-dl-linux"
+                  data-i18n="btn_copy"
+                >
+                  คัดลอกคำสั่ง
+                </button>
+              </div>
+              <div class="mockup-code text-xs overflow-x-auto" id="code-dl-linux">
+                <pre data-prefix="$"><code>tar -xzf auraeq-v0.1.0-linux-x86_64.tar.gz</code></pre>
+                <pre data-prefix="$"><code>./auraeq-v0.1.0-linux-x86_64/auraeq</code></pre>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Windows Card -->
+        <article class="card card-border bg-base-200 border-base-300">
+          <div class="card-body gap-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-field bg-secondary/15 text-secondary flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="8" height="8" x="3" y="3" rx="1"></rect>
+                    <rect width="8" height="8" x="13" y="3" rx="1"></rect>
+                    <rect width="8" height="8" x="3" y="13" rx="1"></rect>
+                    <rect width="8" height="8" x="13" y="13" rx="1"></rect>
+                  </svg>
+                </div>
+                <h3 class="card-title text-lg text-base-content" data-i18n="dl_win_title">
+                  Windows 10/11 (x86_64 • Equalizer APO)
+                </h3>
+              </div>
+              <span class="badge badge-soft badge-secondary badge-sm font-mono">v0.1.0 • zip</span>
+            </div>
+
+            <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="dl_win_desc">
+              ไฟล์ปฏิบัติการ Windows MSVC แบบเนทีฟ — รวม auraeq.exe และคู่มือการตั้งค่า Equalizer APO
+            </p>
+
+            <div class="card-actions">
+              <a
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.0/auraeq-v0.1.0-windows-x86_64.zip"
+                class="btn btn-secondary w-full gap-2"
+              >
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" x2="12" y1="15" y2="3"></line>
+                </svg>
+                <span data-i18n="dl_win_cta">ดาวน์โหลดสำหรับ Windows (.zip)</span>
+              </a>
+            </div>
+
+            <div class="rounded-box border border-base-300 bg-base-100 p-4 text-sm space-y-2 mt-auto">
+              <p class="text-base-content/80 leading-relaxed" data-i18n="dl_win_run_note">
+                แตกไฟล์ ZIP แล้วดับเบิลคลิก auraeq.exe เพื่อเริ่มใช้งานได้ทันที
+              </p>
+              <p class="text-xs text-base-content/70 leading-relaxed">
+                <span data-i18n="dl_win_apo_note">สำหรับปรับเสียงทั้งระบบปฏิบัติการบน Windows แนะนำติดตั้งส่วนเสริม</span>
+                <a
+                  href="https://sourceforge.net/projects/equalizerapo/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="link link-secondary font-medium"
+                  data-i18n="dl_win_apo_link"
+                >
+                  Equalizer APO (SourceForge)
+                </a>
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Release Notes & Checksums Bar -->
+      <div class="mt-6 flex flex-wrap items-center justify-center gap-3 sm:gap-5 rounded-box border border-base-300 bg-base-200/70 px-4 py-3 text-sm">
+        <a
+          href="https://github.com/pksofttech/AuraEQ/releases/tag/v0.1.0"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link link-hover inline-flex items-center gap-1.5 font-medium text-base-content"
+        >
+          <svg class="w-4 h-4 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" x2="8" y1="13" y2="13"></line>
+            <line x1="16" x2="8" y1="17" y2="17"></line>
+          </svg>
+          <span data-i18n="dl_release_notes">ดูหน้า Release ทั้งหมด</span>
+        </a>
+
+        <span class="hidden sm:inline text-base-content/30" aria-hidden="true">•</span>
+
+        <a
+          href="https://github.com/pksofttech/AuraEQ/releases/download/v0.1.0/SHA256SUMS.txt"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link link-hover inline-flex items-center gap-1.5 font-medium text-base-content"
+        >
+          <svg class="w-4 h-4 text-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+          <span data-i18n="dl_sha256">ตรวจสอบ SHA256SUMS.txt</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- 6. Build from Source & Quickstart -->
     <section id="install" class="mx-auto max-w-7xl px-4 sm:px-6 py-14 scroll-mt-20">
       <div class="max-w-3xl mb-8 space-y-2">
-        <span class="badge badge-soft badge-primary badge-sm uppercase tracking-wider" data-i18n="install_kicker">เริ่มต้นใช้งาน</span>
+        <span class="badge badge-soft badge-primary badge-sm uppercase tracking-wider" data-i18n="install_kicker">ติดตั้งจากซอร์สโค้ด</span>
         <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-base-content" data-i18n="install_title">
-          ติดตั้งและรัน AuraEQ ในไม่กี่ขั้นตอน
+          คอมไพล์จากซอร์สโค้ดและคำสั่ง CLI
         </h2>
         <p class="text-base-content/70" data-i18n="install_subtitle">
-          เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งติดตั้ง ตรวจสอบระบบ และเรียกใช้งาน
+          เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งคอมไพล์ด้วย Rust (Cargo) ตรวจสอบระบบ และเรียกใช้งาน
         </p>
       </div>
 
@@ -711,6 +876,7 @@
         <h6 class="footer-title" data-i18n="footer_project">นำทางหน้าเว็บ</h6>
         <a href="#features" class="link link-hover" data-i18n="nav_features">ฟีเจอร์หลัก</a>
         <a href="#demo" class="link link-hover" data-i18n="nav_demo">ทดลองปรับ EQ</a>
+        <a href="#download" class="link link-hover" data-i18n="nav_download">ดาวน์โหลด</a>
         <a href="#install" class="link link-hover" data-i18n="nav_install">การติดตั้ง</a>
         <a href="#faq" class="link link-hover" data-i18n="nav_faq">คำถามที่พบบ่อย</a>
       </nav>
@@ -735,6 +901,7 @@
         th: {
           nav_features: "ฟีเจอร์หลัก",
           nav_demo: "ทดลองปรับ EQ",
+          nav_download: "ดาวน์โหลด",
           nav_install: "การติดตั้ง",
           nav_safety: "ความปลอดภัย",
           nav_faq: "คำถามที่พบบ่อย",
@@ -742,7 +909,7 @@
           hero_title: "ปรับแต่งเสียงระดับสตูดิโอ ทั้งระบบปฏิบัติการด้วย Pure Rust",
           hero_subtitle:
             "AuraEQ คือ Modern Digital Mixer & System-Wide 10-Band Parametric EQ ที่เขียนด้วย Rust 100% ไร้ unsafe code ทำงานลื่นไหลทั้งบน Linux (PipeWire) และ Windows (Equalizer APO) พร้อมระบบป้องกันเสียงแตกและสำรองไฟล์อัตโนมัติ",
-          hero_cta_install: "เริ่มติดตั้งใช้งาน",
+          hero_cta_download: "ดาวน์โหลด v0.1.0",
           hero_cta_demo: "ลองหมุน EQ สด",
           demo_title: "กราฟตอบสนองความถี่ RBJ Biquad 10 แบนด์ (สด)",
           demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
@@ -781,9 +948,24 @@
           feat6_title: "เบา เร็ว กินทรัพยากรต่ำด้วย Pure Rust",
           feat6_desc:
             "คอมไพล์เป็น Native Binary ตัวเดียว ไม่พึ่ง Electron หรือ Runtime หนักๆ พร้อมสถาปัตยกรรมแยก Crate ชัดเจนและสัญญาอนุญาต MIT License",
-          install_kicker: "เริ่มต้นใช้งาน",
-          install_title: "ติดตั้งและรัน AuraEQ ในไม่กี่ขั้นตอน",
-          install_subtitle: "เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งติดตั้ง ตรวจสอบระบบ และเรียกใช้งาน",
+          download_kicker: "ดาวน์โหลดโดยตรง",
+          download_title: "ดาวน์โหลด AuraEQ v0.1.0 พร้อมใช้งานทันที",
+          download_subtitle: "เลือกไฟล์ไบนารีเนทีฟสำหรับระบบปฏิบัติการของคุณ ไม่ต้องติดตั้งเครื่องมือคอมไพล์ Rust เพิ่มเติม",
+          dl_linux_title: "Linux (x86_64 • PipeWire)",
+          dl_linux_desc: "รองรับ Zorin OS / Ubuntu / Debian / Fedora / Arch — รวมไบนารี auraeq, ไฟล์ .desktop, ไอคอน และคู่มือ PipeWire",
+          dl_linux_cta: "ดาวน์โหลดสำหรับ Linux (.tar.gz)",
+          dl_linux_quickrun: "แตกไฟล์และเรียกใช้งานทันที",
+          dl_win_title: "Windows 10/11 (x86_64 • Equalizer APO)",
+          dl_win_desc: "ไฟล์ปฏิบัติการ Windows MSVC แบบเนทีฟ — รวม auraeq.exe และคู่มือการตั้งค่า Equalizer APO",
+          dl_win_cta: "ดาวน์โหลดสำหรับ Windows (.zip)",
+          dl_win_run_note: "แตกไฟล์ ZIP แล้วดับเบิลคลิก auraeq.exe เพื่อเริ่มใช้งานได้ทันที",
+          dl_win_apo_note: "สำหรับปรับเสียงทั้งระบบปฏิบัติการบน Windows แนะนำติดตั้งส่วนเสริม",
+          dl_win_apo_link: "Equalizer APO (SourceForge)",
+          dl_release_notes: "ดูหน้า Release ทั้งหมด",
+          dl_sha256: "ตรวจสอบ SHA256SUMS.txt",
+          install_kicker: "ติดตั้งจากซอร์สโค้ด",
+          install_title: "คอมไพล์จากซอร์สโค้ดและคำสั่ง CLI",
+          install_subtitle: "เลือกแพลตฟอร์มของคุณเพื่อดูคำสั่งคอมไพล์ด้วย Rust (Cargo) ตรวจสอบระบบ และเรียกใช้งาน",
           tab_linux: "Linux (PipeWire)",
           tab_windows: "Windows 10/11 (APO)",
           tab_cli: "CLI & ตรวจสอบระบบ",
@@ -830,6 +1012,7 @@
         en: {
           nav_features: "Features",
           nav_demo: "Live EQ Demo",
+          nav_download: "Download",
           nav_install: "Install",
           nav_safety: "Safety",
           nav_faq: "FAQ",
@@ -837,7 +1020,7 @@
           hero_title: "Studio-Grade System-Wide EQ Built in Pure Rust",
           hero_subtitle:
             "AuraEQ is a modern digital mixer and 10-band parametric/graphic equalizer written in 100% safe Rust with zero unsafe code. Runs natively on Linux (PipeWire) and Windows (Equalizer APO) with backup-before-write safety.",
-          hero_cta_install: "Get Started",
+          hero_cta_download: "Download v0.1.0",
           hero_cta_demo: "Try Live EQ",
           demo_title: "Interactive 10-Band RBJ Biquad Curve",
           demo_hint: "Band 1: LowShelf (45 Hz) • Bands 2–9: Peaking • Band 10: HighShelf (12 kHz)",
@@ -876,9 +1059,24 @@
           feat6_title: "Fast, Lightweight Pure Rust",
           feat6_desc:
             "Single native binary with zero Electron overhead, strict multi-crate boundaries, full validation suite, and permissive MIT License.",
-          install_kicker: "Quickstart",
-          install_title: "Install & Run AuraEQ in Minutes",
-          install_subtitle: "Choose your platform to view prerequisites, build commands, and CLI diagnostics.",
+          download_kicker: "Direct Download",
+          download_title: "Download AuraEQ v0.1.0 Ready-to-Run",
+          download_subtitle: "Pre-built native Rust release binaries for Linux and Windows — no compiler required.",
+          dl_linux_title: "Linux (x86_64 • PipeWire)",
+          dl_linux_desc: "For Zorin OS / Ubuntu / Debian / Fedora / Arch — includes auraeq binary, .desktop launcher, icon & PipeWire guide.",
+          dl_linux_cta: "Download for Linux (.tar.gz)",
+          dl_linux_quickrun: "Quick extract & run",
+          dl_win_title: "Windows 10/11 (x86_64 • Equalizer APO)",
+          dl_win_desc: "Native Windows MSVC executable — includes auraeq.exe and the Equalizer APO setup guide.",
+          dl_win_cta: "Download for Windows (.zip)",
+          dl_win_run_note: "Extract the ZIP archive and double-click auraeq.exe to launch immediately.",
+          dl_win_apo_note: "For system-wide EQ on Windows, install the optional",
+          dl_win_apo_link: "Equalizer APO (SourceForge)",
+          dl_release_notes: "View Release Notes",
+          dl_sha256: "Verify SHA256SUMS.txt",
+          install_kicker: "Build from Source",
+          install_title: "Build from Source & CLI Diagnostics",
+          install_subtitle: "Choose your platform to view Rust (Cargo) build steps, prerequisites, and CLI diagnostics.",
           tab_linux: "Linux (PipeWire)",
           tab_windows: "Windows 10/11 (APO)",
           tab_cli: "CLI & Diagnostics",
