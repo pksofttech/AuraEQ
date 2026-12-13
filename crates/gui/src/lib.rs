@@ -16,8 +16,21 @@ pub const DEFAULT_WINDOW_HEIGHT: f32 = 680.0;
 pub const MIN_WINDOW_WIDTH: f32 = 860.0;
 pub const MIN_WINDOW_HEIGHT: f32 = 560.0;
 
+/// Decodes the embedded 128×128 PNG application icon for the OS window & taskbar.
+#[must_use]
+pub fn app_icon_data() -> Option<egui::IconData> {
+    const ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/hicolor/128x128/apps/auraeq.png");
+    match eframe::icon_data::from_png_bytes(ICON_PNG) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            tracing::warn!("failed to decode embedded app icon PNG: {err}");
+            None
+        }
+    }
+}
+
 /// Builds `eframe::NativeOptions` with responsive dimensions, dark-studio defaults,
-/// and Linux Wayland `app_id = "auraeq"`.
+/// embedded window icon, and Linux Wayland `app_id = "auraeq"`.
 #[must_use]
 pub fn default_native_options(width: f32, height: f32) -> eframe::NativeOptions {
     let safe_w = if width.is_finite() && width >= MIN_WINDOW_WIDTH {
@@ -44,16 +57,21 @@ pub fn default_native_options(width: f32, height: f32) -> eframe::NativeOptions 
         None
     };
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(APP_TITLE)
+        .with_app_id("auraeq")
+        .with_decorations(true)
+        .with_minimize_button(true)
+        .with_maximize_button(true)
+        .with_close_button(true)
+        .with_inner_size([safe_w, safe_h])
+        .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]);
+    if let Some(icon) = app_icon_data() {
+        viewport = viewport.with_icon(icon);
+    }
+
     eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(APP_TITLE)
-            .with_app_id("auraeq")
-            .with_decorations(true)
-            .with_minimize_button(true)
-            .with_maximize_button(true)
-            .with_close_button(true)
-            .with_inner_size([safe_w, safe_h])
-            .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]),
+        viewport,
         #[cfg(target_os = "linux")]
         event_loop_builder,
         ..Default::default()
@@ -398,6 +416,14 @@ mod tests {
     }
 
     #[test]
+    fn app_icon_data_decodes_embedded_128x128_rgba_png() {
+        let icon = app_icon_data().expect("embedded 128x128 PNG icon should decode");
+        assert_eq!(icon.width, 128);
+        assert_eq!(icon.height, 128);
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
+    }
+
+    #[test]
     fn default_native_options_enforces_size_and_app_id() {
         let opts = default_native_options(1100.0, 680.0);
         assert_eq!(opts.viewport.title.as_deref(), Some(APP_TITLE));
@@ -408,6 +434,7 @@ mod tests {
         assert_eq!(opts.viewport.close_button, Some(true));
         assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1100.0, 680.0)));
         assert_eq!(opts.viewport.min_inner_size, Some(egui::vec2(860.0, 560.0)));
+        assert!(opts.viewport.icon.is_some());
 
         // Out-of-bounds or NaN dimensions safely fall back to 1100x680
         let fallback = default_native_options(f32::NAN, 100.0);

@@ -44,4 +44,4 @@ Status Legend:
 
 ## Next Phase (v0.3+) — Backlog
 - [ ] **Live GUI Visual Verification:** Run interactive desktop checks on Zorin OS (Wayland/X11) and Windows to verify layout, HiDPI scaling, Thai/English font rendering, and dark/light theme polish
-- [ ] **System Tray & Native Packaging:** Add Linux/Windows system tray quick controls (bypass, preset switcher) and build pipelines for `.AppImage`, `.deb`, Flatpak, and Windows MSI/NSIS installers
+- [~] **System Tray & Native Packaging:** Linux `.deb` packaging with full FreeDesktop hicolor SVG/PNG icons & embedded runtime window icon implemented; remaining: Linux/Windows system tray quick controls (bypass, preset switcher) and build pipelines for `.AppImage`, Flatpak, and Windows MSI/NSIS installers

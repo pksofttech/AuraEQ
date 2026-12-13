@@ -63,11 +63,16 @@ jobs:
           cp README.md LICENSE docs/PIPEWIRE_GUIDE.md "${STAGE}/"
           tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
 
+      - name: Package Linux .deb
+        run: ./scripts/build-deb.sh --skip-build --version "${TAG#v}"
+
       - name: Upload Linux release artifact
         uses: actions/upload-artifact@v4
         with:
           name: auraeq-linux-x86_64
-          path: dist/auraeq-${{ env.TAG }}-linux-x86_64.tar.gz
+          path: |
+            dist/auraeq-${{ env.TAG }}-linux-x86_64.tar.gz
+            dist/auraeq_*.deb
           if-no-files-found: error
 
   build-windows:
@@ -125,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum auraeq-*.tar.gz auraeq-*.zip > SHA256SUMS.txt
+          sha256sum auraeq-*.tar.gz auraeq_*.deb auraeq-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release
