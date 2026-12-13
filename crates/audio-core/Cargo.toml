@@ -1,0 +1,17 @@
+[package]
+name = "aura-audio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Shared audio backend trait, device descriptors, backup metadata, and safety guards for AuraEQ"
+
+[dependencies]
+aura-dsp.workspace = true
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

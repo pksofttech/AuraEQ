@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AuraEQ
+GenericName=10-Band System Equalizer
+Comment=Safe cross-platform 10-band graphic equalizer for PipeWire
+Comment[th]=อีควอไลเซอร์ 10 แบนด์ระดับระบบสำหรับ PipeWire
+Exec=auraeq
+Icon=auraeq
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;Settings;
+Keywords=equalizer;eq;audio;pipewire;sound;dsp;
+StartupWMClass=auraeq

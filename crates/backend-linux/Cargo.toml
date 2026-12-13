@@ -1,0 +1,22 @@
+[package]
+name = "aura-backend-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Linux PipeWire filter-chain audio backend for AuraEQ"
+
+[dependencies]
+aura-audio-core.workspace = true
+aura-dsp.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

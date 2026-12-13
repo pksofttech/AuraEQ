@@ -1,0 +1,30 @@
+[package]
+name = "aura-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "AuraEQ desktop application entry point"
+
+[[bin]]
+name = "auraeq"
+path = "src/main.rs"
+
+[dependencies]
+aura-audio-core.workspace = true
+aura-backend-linux.workspace = true
+aura-backend-windows.workspace = true
+aura-dsp.workspace = true
+aura-gui.workspace = true
+aura-presets.workspace = true
+aura-settings.workspace = true
+eframe.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

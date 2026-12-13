@@ -1,0 +1,23 @@
+[package]
+name = "aura-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Persistent application settings with atomic saves and corrupt-file fallback for AuraEQ"
+
+[dependencies]
+aura-dsp.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,400 @@
+//! AuraEQ modern pro-audio desktop GUI built with `eframe 0.38` and `egui 0.38`.
+
+pub mod app;
+pub mod fonts;
+pub mod graph;
+pub mod i18n;
+pub mod theme;
+pub mod widgets;
+
+pub use app::{AudioMonitorTap, AuraEqApp, NoopMonitorTap};
+
+pub const APP_TITLE: &str = "AuraEQ — System-Wide Audio Equalizer";
+pub const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 680.0;
+pub const MIN_WINDOW_WIDTH: f32 = 860.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 560.0;
+
+/// Builds `eframe::NativeOptions` with responsive dimensions, dark-studio defaults,
+/// and Linux Wayland `app_id = "auraeq"`.
+#[must_use]
+pub fn default_native_options(width: f32, height: f32) -> eframe::NativeOptions {
+    let safe_w = if width.is_finite() && width >= MIN_WINDOW_WIDTH {
+        width
+    } else {
+        DEFAULT_WINDOW_WIDTH
+    };
+    let safe_h = if height.is_finite() && height >= MIN_WINDOW_HEIGHT {
+        height
+    } else {
+        DEFAULT_WINDOW_HEIGHT
+    };
+
+    #[cfg(target_os = "linux")]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = if should_prefer_x11_from_env() {
+        tracing::info!(
+            "using X11/XWayland backend for native OS titlebar decorations on GNOME/Mutter Wayland"
+        );
+        Some(Box::new(|builder| {
+            use winit::platform::x11::EventLoopBuilderExtX11 as _;
+            builder.with_x11();
+        }))
+    } else {
+        None
+    };
+
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(APP_TITLE)
+            .with_app_id("auraeq")
+            .with_decorations(true)
+            .with_minimize_button(true)
+            .with_maximize_button(true)
+            .with_close_button(true)
+            .with_inner_size([safe_w, safe_h])
+            .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]),
+        #[cfg(target_os = "linux")]
+        event_loop_builder,
+        ..Default::default()
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_non_empty(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.trim().is_empty())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn desktop_lacks_wayland_ssd(desktop: Option<&str>) -> bool {
+    const CSD_ONLY_DESKTOPS: &[&str] = &[
+        "gnome", "zorin", "ubuntu", "pop", "pantheon", "budgie", "cinnamon", "unity",
+    ];
+    desktop.is_some_and(|raw| {
+        raw.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .any(|token| {
+                CSD_ONLY_DESKTOPS
+                    .iter()
+                    .any(|name| token.eq_ignore_ascii_case(name))
+            })
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn should_prefer_x11_for_native_decorations(
+    override_backend: Option<&str>,
+    display: Option<&str>,
+    wayland_display: Option<&str>,
+    current_desktop: Option<&str>,
+    session_desktop: Option<&str>,
+) -> bool {
+    if !is_non_empty(display) {
+        return false;
+    }
+
+    if let Some(mode) = override_backend.map(str::trim).filter(|s| !s.is_empty()) {
+        if mode.eq_ignore_ascii_case("x11") {
+            return true;
+        }
+        if mode.eq_ignore_ascii_case("wayland") {
+            return false;
+        }
+    }
+
+    if !is_non_empty(wayland_display) {
+        return false;
+    }
+
+    desktop_lacks_wayland_ssd(current_desktop) || desktop_lacks_wayland_ssd(session_desktop)
+}
+
+#[cfg(target_os = "linux")]
+fn non_empty_env(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn should_prefer_x11_from_env() -> bool {
+    let override_backend = non_empty_env("AURAEQ_WINDOW_BACKEND");
+    let display = non_empty_env("DISPLAY");
+    let wayland_display =
+        non_empty_env("WAYLAND_DISPLAY").or_else(|| non_empty_env("WAYLAND_SOCKET"));
+    let current_desktop = non_empty_env("XDG_CURRENT_DESKTOP");
+    let session_desktop =
+        non_empty_env("XDG_SESSION_DESKTOP").or_else(|| non_empty_env("DESKTOP_SESSION"));
+
+    should_prefer_x11_for_native_decorations(
+        override_backend.as_deref(),
+        display.as_deref(),
+        wayland_display.as_deref(),
+        current_desktop.as_deref(),
+        session_desktop.as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use aura_settings::Language;
+    use egui::Color32;
+
+    use super::*;
+
+    #[test]
+    fn theme_palette_matches_exact_hex_specification() {
+        assert_eq!(theme::BG_MAIN, Color32::from_rgb(0x10, 0x12, 0x18));
+        assert_eq!(theme::BG_PANEL, Color32::from_rgb(0x19, 0x1D, 0x27));
+        assert_eq!(theme::PRIMARY, Color32::from_rgb(0x00, 0xD4, 0xAA));
+        assert_eq!(theme::SECONDARY, Color32::from_rgb(0x8B, 0x5C, 0xF6));
+        assert_eq!(theme::TEXT_PRIMARY, Color32::from_rgb(0xF1, 0xF5, 0xF9));
+    }
+
+    #[test]
+    fn i18n_texts_are_complete_and_non_empty_for_en_and_th() {
+        for lang in [Language::En, Language::Th] {
+            let t = i18n::texts(lang);
+            let fields = [
+                t.app_title,
+                t.app_subtitle,
+                t.power_active,
+                t.power_bypassed,
+                t.device_label,
+                t.device_default_system,
+                t.device_default_badge,
+                t.refresh_devices,
+                t.refresh_tooltip,
+                t.preset_label,
+                t.preset_custom,
+                t.save_preset,
+                t.save_preset_tooltip,
+                t.delete_preset,
+                t.delete_preset_tooltip,
+                t.reset_all,
+                t.reset_all_tooltip,
+                t.preamp_section,
+                t.preamp_label,
+                t.limiter_label,
+                t.limiter_tooltip,
+                t.auto_headroom,
+                t.auto_headroom_tooltip,
+                t.peak_meter_label,
+                t.headroom_label,
+                t.clip_badge,
+                t.meter_left,
+                t.meter_right,
+                t.graph_title,
+                t.eq_section_title,
+                t.slider_hint,
+                t.spectrum_label,
+                t.spectrum_off,
+                t.spectrum_live,
+                t.spectrum_test_signal,
+                t.badge_live_monitor,
+                t.badge_test_signal,
+                t.banner_not_connected,
+                t.banner_connect_btn,
+                t.apply_to_system,
+                t.apply_tooltip,
+                t.restore_backup,
+                t.restore_tooltip,
+                t.preview_config,
+                t.preview_tooltip,
+                t.backend_available,
+                t.backend_unavailable,
+                t.backup_ready,
+                t.backup_none,
+                t.lang_switch,
+                t.save_modal_title,
+                t.save_modal_prompt,
+                t.save_modal_confirm,
+                t.cancel,
+                t.preview_modal_title,
+                t.copy_config,
+                t.copied_config,
+                t.close,
+                t.status_ready,
+                t.status_applied,
+                t.status_applied_live,
+                t.status_restored,
+                t.status_bypassed,
+                t.status_active,
+                t.status_preset_saved,
+                t.status_preset_deleted,
+                t.status_devices_refreshed,
+                t.status_headroom_applied,
+                t.status_reset_flat,
+                t.status_no_backup,
+                t.status_feedback_warning,
+                t.status_monitor_unavailable,
+                t.mode_mixer,
+                t.mode_graphic,
+                t.ab_copy_a_to_b,
+                t.ab_copy_b_to_a,
+                t.ab_tooltip,
+                t.ab_copy_tooltip,
+                t.hpf_label,
+                t.hpf_tooltip,
+                t.lpf_label,
+                t.lpf_tooltip,
+                t.band_prefix,
+                t.band_on,
+                t.band_off,
+                t.filter_type_label,
+                t.filter_low_shelf,
+                t.filter_peaking,
+                t.filter_high_shelf,
+                t.filter_high_pass,
+                t.filter_low_pass,
+                t.filter_notch,
+                t.knob_freq,
+                t.knob_gain,
+                t.knob_q,
+                t.reset_band,
+                t.mixer_hint,
+                t.status_ab_switched,
+                t.status_ab_copied,
+                t.status_band_reset,
+            ];
+            for value in fields {
+                assert!(
+                    !value.trim().is_empty(),
+                    "empty localization string detected for {lang:?}"
+                );
+            }
+        }
+        assert_ne!(
+            i18n::texts(Language::En).apply_to_system,
+            i18n::texts(Language::Th).apply_to_system
+        );
+    }
+
+    #[test]
+    fn default_native_options_enforces_size_and_app_id() {
+        let opts = default_native_options(1100.0, 680.0);
+        assert_eq!(opts.viewport.title.as_deref(), Some(APP_TITLE));
+        assert_eq!(opts.viewport.app_id.as_deref(), Some("auraeq"));
+        assert_eq!(opts.viewport.decorations, Some(true));
+        assert_eq!(opts.viewport.minimize_button, Some(true));
+        assert_eq!(opts.viewport.maximize_button, Some(true));
+        assert_eq!(opts.viewport.close_button, Some(true));
+        assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1100.0, 680.0)));
+        assert_eq!(opts.viewport.min_inner_size, Some(egui::vec2(860.0, 560.0)));
+
+        // Out-of-bounds or NaN dimensions safely fall back to 1100x680
+        let fallback = default_native_options(f32::NAN, 100.0);
+        assert_eq!(
+            fallback.viewport.inner_size,
+            Some(egui::vec2(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
+        );
+    }
+
+    #[test]
+    fn prefers_x11_on_zorin_gnome_wayland_with_xwayland() {
+        assert!(should_prefer_x11_for_native_decorations(
+            None,
+            Some(":1"),
+            Some("wayland-0"),
+            Some("zorin:GNOME"),
+            Some("zorin"),
+        ));
+    }
+
+    #[test]
+    fn prefers_x11_on_csd_only_wayland_desktops_with_xwayland() {
+        for desktop in [
+            "ubuntu:GNOME",
+            "pop:GNOME",
+            "Pantheon",
+            "Budgie:GNOME",
+            "GNOME",
+        ] {
+            assert!(
+                should_prefer_x11_for_native_decorations(
+                    None,
+                    Some(":0"),
+                    Some("wayland-0"),
+                    Some(desktop),
+                    None,
+                ),
+                "expected X11 preference for desktop {desktop}"
+            );
+        }
+    }
+
+    #[test]
+    fn does_not_prefer_x11_without_display() {
+        assert!(!should_prefer_x11_for_native_decorations(
+            None,
+            None,
+            Some("wayland-0"),
+            Some("GNOME"),
+            Some("gnome"),
+        ));
+        assert!(!should_prefer_x11_for_native_decorations(
+            None,
+            Some(""),
+            Some("wayland-0"),
+            Some("GNOME"),
+            Some("gnome"),
+        ));
+    }
+
+    #[test]
+    fn keeps_wayland_on_ssd_capable_compositors() {
+        for desktop in ["KDE", "sway", "Hyprland"] {
+            assert!(
+                !should_prefer_x11_for_native_decorations(
+                    None,
+                    Some(":0"),
+                    Some("wayland-0"),
+                    Some(desktop),
+                    None,
+                ),
+                "expected Wayland to be kept for desktop {desktop}"
+            );
+        }
+    }
+
+    #[test]
+    fn honors_explicit_wayland_override_on_zorin_gnome() {
+        assert!(!should_prefer_x11_for_native_decorations(
+            Some("wayland"),
+            Some(":1"),
+            Some("wayland-0"),
+            Some("zorin:GNOME"),
+            Some("zorin"),
+        ));
+    }
+
+    #[test]
+    fn honors_explicit_x11_override_on_kde_wayland_when_display_exists() {
+        assert!(should_prefer_x11_for_native_decorations(
+            Some("x11"),
+            Some(":0"),
+            Some("wayland-0"),
+            Some("KDE"),
+            Some("plasma"),
+        ));
+    }
+
+    #[test]
+    fn ignores_x11_override_without_display() {
+        assert!(!should_prefer_x11_for_native_decorations(
+            Some("x11"),
+            None,
+            Some("wayland-0"),
+            Some("KDE"),
+            Some("plasma"),
+        ));
+    }
+
+    #[test]
+    fn returns_false_on_pure_x11_session() {
+        assert!(!should_prefer_x11_for_native_decorations(
+            None,
+            Some(":0"),
+            None,
+            Some("zorin:GNOME"),
+            Some("zorin"),
+        ));
+    }
+}
