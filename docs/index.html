@@ -547,16 +547,16 @@
                   Linux (x86_64 • PipeWire)
                 </h3>
               </div>
-              <span class="badge badge-soft badge-primary badge-sm font-mono">v0.2.0 • tar.gz</span>
+              <span class="badge badge-soft badge-primary badge-sm font-mono">v0.2.0 • .deb / .tar.gz</span>
             </div>
 
             <p class="text-sm text-base-content/75 leading-relaxed" data-i18n="dl_linux_desc">
-              รองรับ Zorin OS / Ubuntu / Debian / Fedora / Arch — รวมไบนารี auraeq, ไฟล์ .desktop, ไอคอน และคู่มือ PipeWire
+              ตัวติดตั้ง .deb สำหรับ Ubuntu / Zorin OS / Debian (พร้อมไอคอน App Menu/Dock ครบชุดและการเชื่อมต่อ PipeWire) หรือไฟล์พกพา .tar.gz สำหรับ Fedora / Arch / Linux ทั่วไป
             </p>
 
-            <div class="card-actions">
+            <div class="card-actions flex-col gap-2">
               <a
-                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/auraeq-v0.2.0-linux-x86_64.tar.gz"
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/auraeq_0.2.0_amd64.deb"
                 class="btn btn-primary w-full gap-2"
               >
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -564,14 +564,25 @@
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <line x1="12" x2="12" y1="15" y2="3"></line>
                 </svg>
-                <span data-i18n="dl_linux_cta">ดาวน์โหลดสำหรับ Linux (.tar.gz)</span>
+                <span data-i18n="dl_linux_deb_cta">ดาวน์โหลดตัวติดตั้ง Linux (.deb — Ubuntu / Zorin / Debian)</span>
+              </a>
+              <a
+                href="https://github.com/pksofttech/AuraEQ/releases/download/v0.2.0/auraeq-v0.2.0-linux-x86_64.tar.gz"
+                class="btn btn-outline btn-primary w-full gap-2"
+              >
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" x2="12" y1="15" y2="3"></line>
+                </svg>
+                <span data-i18n="dl_linux_cta">ดาวน์โหลดไฟล์พกพา (.tar.gz — Fedora / Arch / ทั่วไป)</span>
               </a>
             </div>
 
             <div class="space-y-2 pt-1">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-medium text-base-content/70" data-i18n="dl_linux_quickrun">
-                  แตกไฟล์และเรียกใช้งานทันที
+                  ติดตั้ง .deb (มีไอคอนครบ) หรือแตกไฟล์ .tar.gz ใช้งานทันที
                 </span>
                 <button
                   type="button"
@@ -583,8 +594,10 @@
                 </button>
               </div>
               <div class="mockup-code text-xs overflow-x-auto" id="code-dl-linux">
-                <pre data-prefix="$"><code>tar -xzf auraeq-v0.2.0-linux-x86_64.tar.gz</code></pre>
-                <pre data-prefix="$"><code>./auraeq-v0.2.0-linux-x86_64/auraeq</code></pre>
+                <pre data-prefix="#"><code># Ubuntu / Zorin OS / Debian (.deb)</code></pre>
+                <pre data-prefix="$"><code>sudo apt install ./auraeq_0.2.0_amd64.deb</code></pre>
+                <pre data-prefix="#"><code># Portable archive (.tar.gz)</code></pre>
+                <pre data-prefix="$"><code>tar -xzf auraeq-v0.2.0-linux-x86_64.tar.gz &amp;&amp; ./auraeq-v0.2.0-linux-x86_64/auraeq</code></pre>
               </div>
             </div>
           </div>
@@ -712,7 +725,7 @@
                 Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)
               </h3>
               <p class="text-sm text-base-content/70" data-i18n="linux_desc">
-                ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกติดตั้งไอคอนแอป (.desktop) ได้ตามต้องการ
+                ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกสร้าง/ติดตั้งแพ็กเกจ .deb พร้อมไอคอนแอปครบชุดได้ตามต้องการ
               </p>
             </div>
             <button
@@ -727,15 +740,15 @@
 
           <div class="mockup-code text-sm overflow-x-auto" id="code-linux">
             <pre data-prefix="#"><code># 1. Install build &amp; PipeWire/GUI prerequisites (Ubuntu/Zorin/Debian)</code></pre>
-            <pre data-prefix="$"><code>sudo apt update &amp;&amp; sudo apt install -y build-essential pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev libwayland-dev pipewire-bin wireplumber</code></pre>
+            <pre data-prefix="$"><code>sudo apt update &amp;&amp; sudo apt install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev pipewire wireplumber</code></pre>
             <pre data-prefix="#"><code># 2. Clone repository &amp; run full validation</code></pre>
             <pre data-prefix="$"><code>git clone https://github.com/pksofttech/AuraEQ.git &amp;&amp; cd AuraEQ</code></pre>
             <pre data-prefix="$"><code>./scripts/validate.sh</code></pre>
             <pre data-prefix="#"><code># 3. Build release binary &amp; launch AuraEQ</code></pre>
             <pre data-prefix="$"><code>cargo build --release -p aura-app --bin auraeq</code></pre>
             <pre data-prefix="$"><code>./target/release/auraeq</code></pre>
-            <pre data-prefix="#"><code># 4. (Optional) Install desktop launcher shortcut</code></pre>
-            <pre data-prefix="$"><code>./scripts/install-desktop.sh</code></pre>
+            <pre data-prefix="#"><code># 4. (Optional) Build &amp; install .deb package with desktop icons</code></pre>
+            <pre data-prefix="$"><code>./scripts/build-deb.sh &amp;&amp; sudo apt install ./dist/auraeq_0.2.0_amd64.deb</code></pre>
           </div>
         </div>
 
@@ -1043,9 +1056,10 @@
           download_title: "ดาวน์โหลด AuraEQ v0.2.0 พร้อมใช้งานทันที",
           download_subtitle: "เลือกไฟล์ไบนารีเนทีฟสำหรับระบบปฏิบัติการของคุณ ไม่ต้องติดตั้งเครื่องมือคอมไพล์ Rust เพิ่มเติม",
           dl_linux_title: "Linux (x86_64 • PipeWire)",
-          dl_linux_desc: "รองรับ Zorin OS / Ubuntu / Debian / Fedora / Arch — รวมไบนารี auraeq, ไฟล์ .desktop, ไอคอน และคู่มือ PipeWire",
-          dl_linux_cta: "ดาวน์โหลดสำหรับ Linux (.tar.gz)",
-          dl_linux_quickrun: "แตกไฟล์และเรียกใช้งานทันที",
+          dl_linux_desc: "ตัวติดตั้ง .deb สำหรับ Ubuntu / Zorin OS / Debian (พร้อมไอคอน App Menu/Dock ครบชุดและการเชื่อมต่อ PipeWire) หรือไฟล์พกพา .tar.gz สำหรับ Fedora / Arch / Linux ทั่วไป",
+          dl_linux_deb_cta: "ดาวน์โหลดตัวติดตั้ง Linux (.deb — Ubuntu / Zorin / Debian)",
+          dl_linux_cta: "ดาวน์โหลดไฟล์พกพา (.tar.gz — Fedora / Arch / ทั่วไป)",
+          dl_linux_quickrun: "ติดตั้ง .deb (มีไอคอนครบ) หรือแตกไฟล์ .tar.gz ใช้งานทันที",
           dl_win_title: "Windows 10/11 (x86_64 • Equalizer APO)",
           dl_win_desc: "ไฟล์ปฏิบัติการ Windows MSVC แบบเนทีฟ — รวม auraeq.exe และคู่มือการตั้งค่า Equalizer APO",
           dl_win_cta: "ดาวน์โหลดสำหรับ Windows (.zip)",
@@ -1061,7 +1075,7 @@
           tab_windows: "Windows 10/11 (APO)",
           tab_cli: "CLI & ตรวจสอบระบบ",
           linux_heading: "Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)",
-          linux_desc: "ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกติดตั้งไอคอนแอป (.desktop) ได้ตามต้องการ",
+          linux_desc: "ติดตั้งไลบรารีพื้นฐาน คอมไพล์โหมด Release และเลือกสร้าง/ติดตั้งแพ็กเกจ .deb พร้อมไอคอนแอปครบชุดได้ตามต้องการ",
           win_heading: "Windows 10 / 11 (Equalizer APO)",
           win_desc: "ติดตั้ง Rustup (MSVC toolchain) และ Equalizer APO ให้เรียบร้อย จากนั้นคอมไพล์และรันจาก PowerShell",
           cli_heading: "คำสั่ง CLI และเครื่องมือตรวจสอบระบบเสียง",
@@ -1160,9 +1174,10 @@
           download_title: "Download AuraEQ v0.2.0 Ready-to-Run",
           download_subtitle: "Pre-built native Rust release binaries for Linux and Windows — no compiler required.",
           dl_linux_title: "Linux (x86_64 • PipeWire)",
-          dl_linux_desc: "For Zorin OS / Ubuntu / Debian / Fedora / Arch — includes auraeq binary, .desktop launcher, icon & PipeWire guide.",
-          dl_linux_cta: "Download for Linux (.tar.gz)",
-          dl_linux_quickrun: "Quick extract & run",
+          dl_linux_desc: ".deb installer for Ubuntu / Zorin OS / Debian (full App Menu/Dock icons & PipeWire integration) or portable .tar.gz archive for Fedora / Arch / any Linux.",
+          dl_linux_deb_cta: "Download Linux Installer (.deb — Ubuntu / Zorin / Debian)",
+          dl_linux_cta: "Download Portable Archive (.tar.gz — Any Linux)",
+          dl_linux_quickrun: "Install .deb (with full app icons) or extract .tar.gz",
           dl_win_title: "Windows 10/11 (x86_64 • Equalizer APO)",
           dl_win_desc: "Native Windows MSVC executable — includes auraeq.exe and the Equalizer APO setup guide.",
           dl_win_cta: "Download for Windows (.zip)",
@@ -1178,7 +1193,7 @@
           tab_windows: "Windows 10/11 (APO)",
           tab_cli: "CLI & Diagnostics",
           linux_heading: "Linux (Zorin OS / Ubuntu / Debian / PipeWire 1.0+)",
-          linux_desc: "Install system prerequisites, validate the workspace, compile release binary, and optionally install the desktop shortcut.",
+          linux_desc: "Install system prerequisites, validate the workspace, compile release binary, and optionally build & install the .deb package with desktop icons.",
           win_heading: "Windows 10 / 11 (Equalizer APO)",
           win_desc: "Install Rustup (MSVC toolchain) and Equalizer APO, then build and launch directly from PowerShell.",
           cli_heading: "CLI Commands & Audio Diagnostics",
